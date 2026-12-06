@@ -46,8 +46,8 @@ int main()
             modules.shooter.reset();
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
             const auto second = modules.shooter.shoot(moving, time, Eigen::Matrix3d::Identity(), time);
-            tests::require(first.found && second.found && first.target_yaw == second.target_yaw &&
-                               first.target_pitch == second.target_pitch,
+            tests::require(first.found && second.found && first.aim_yaw == second.aim_yaw &&
+                               first.aim_pitch == second.aim_pitch,
                            "Offline armor fire-control depends on host playback time");
             // 中速、没有可见候选时，复制的火控仍应使用默认板，不能读取空列表。
             observed.ypr_in_world[0] = CV_PI;
@@ -61,7 +61,7 @@ int main()
                            "Copied shooter did not handle an empty visible-candidate list");
             modules.shooter.reset();
             const auto lost = modules.shooter.shoot(std::nullopt, time, Eigen::Matrix3d::Identity(), time);
-            tests::require(!lost.found && !lost.fire_advice && !modules.shooter.debug_aim_point.valid,
+            tests::require(!lost.found && !lost.should_shoot && !modules.shooter.debug_aim_point.valid,
                            "Copied shooter retained a valid target after reset");
             std::ofstream csv(temporary.path / "frames.csv");
             tool::write_metadata_header(csv);

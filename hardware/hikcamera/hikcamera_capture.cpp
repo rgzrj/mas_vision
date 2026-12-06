@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <thread>
+#include <stdexcept>
 
 #include "mas_log.hpp"
 
@@ -16,9 +17,9 @@ void hardware::HikCamera::captureLoop()
     while (running_.load(std::memory_order_relaxed))
     {
         CameraFrame data;
-        bool     connected = false;
-        bool     got_frame = false;
-        uint32_t frame_num = 0;
+        bool        connected = false;
+        bool        got_frame = false;
+        uint32_t    frame_num = 0;
 
         {
             std::unique_lock<std::timed_mutex> lock(camera_mutex_, std::chrono::milliseconds(kCameraFastLockTimeoutMs));
@@ -28,7 +29,7 @@ void hardware::HikCamera::captureLoop()
                 if (connected)
                 {
                     MV_FRAME_OUT stOutFrame = {};
-                    int nRet = MV_CC_GetImageBuffer(handle, &stOutFrame, kGetImageBufferTimeoutMs);
+                    int          nRet       = MV_CC_GetImageBuffer(handle, &stOutFrame, kGetImageBufferTimeoutMs);
                     if (nRet == MV_OK)
                     {
                         auto t_recv    = std::chrono::steady_clock::now();
@@ -38,9 +39,9 @@ void hardware::HikCamera::captureLoop()
 
                         frame_num = stOutFrame.stFrameInfo.nFrameNum;
 
-                        data.frame     = processFrame(&stOutFrame);
+                        data.frame = processFrame(&stOutFrame);
                         MV_CC_FreeImageBuffer(handle, &stOutFrame);
-                        got_frame = true;
+                        got_frame               = true;
                         consecutive_sdk_errors_ = 0;
                         logRecoveryLatencyIfPending();
                     }
@@ -61,7 +62,7 @@ void hardware::HikCamera::captureLoop()
                     }
                 }
             }
-        }   
+        }
 
         if (!connected)
         {
@@ -73,8 +74,7 @@ void hardware::HikCamera::captureLoop()
         if (got_frame)
         {
             last_frame_tick_ms_.store(
-                std::chrono::duration_cast<std::chrono::milliseconds>(
-                    data.t_recv.time_since_epoch()).count(),
+                std::chrono::duration_cast<std::chrono::milliseconds>(data.t_recv.time_since_epoch()).count(),
                 std::memory_order_relaxed);
 
             pushFrame(std::move(data));
@@ -118,12 +118,12 @@ void hardware::HikCamera::updateDropStats(uint32_t frame_num)
         return;
     }
 
-    MAS_LOG_WARN("Frame drop: grab +{} (total {}), queue +{} (total {})",
-                 new_grab, dropped_total_, new_queue, queue_dropped_total_);
+    MAS_LOG_WARN("Frame drop: grab +{} (total {}), queue +{} (total {})", new_grab, dropped_total_, new_queue,
+                 queue_dropped_total_);
 
-    last_dropped_grab_    = dropped_total_;
-    last_dropped_queue_   = queue_dropped_total_;
-    last_drop_log_time_   = now;
+    last_dropped_grab_  = dropped_total_;
+    last_dropped_queue_ = queue_dropped_total_;
+    last_drop_log_time_ = now;
 }
 
 void hardware::HikCamera::pushFrame(CameraFrame &&frame)
@@ -140,19 +140,22 @@ void hardware::HikCamera::pushFrame(CameraFrame &&frame)
     queue_cv_.notify_one();
 }
 
-// 依靠唤醒 queue_cv_ 来唤醒getImage函数
-CameraFrame hardware::HikCamera::getImage()
+// 依靠唤醒 queue_cv_ 来唤醒 read 函数
+CameraFrame hardware::HikCamera::read(std::chrono::milliseconds timeout)
 {
-    std::unique_lock<std::mutex> lock(queue_mutex_);
-    bool has_data = queue_cv_.wait_for(lock, std::chrono::milliseconds(kQueueWaitMs), [this] {
-        return !frame_queue_.empty() || !running_.load(std::memory_order_relaxed);
-    });
+    if (timeout < std::chrono::milliseconds::zero())
+        throw std::invalid_argument("Camera frame timeout must be nonnegative");
 
-    if (has_data && !frame_queue_.empty())
+    std::unique_lock<std::mutex> lock(queue_mutex_);
+    bool has_data = queue_cv_.wait_for(lock, timeout, [this]
+                                       { return !frame_queue_.empty() || !running_.load(std::memory_order_relaxed); });
+
+    if (has_data && running_.load(std::memory_order_relaxed) && !frame_queue_.empty())
     {
         // 在原有队列锁内取最新帧，跳过尚未交给外层的旧帧。
         CameraFrame frame = std::move(frame_queue_.back());
-        while (!frame_queue_.empty()) frame_queue_.pop();
+        while (!frame_queue_.empty())
+            frame_queue_.pop();
         return frame;
     }
 
@@ -166,14 +169,16 @@ cv::Mat hardware::HikCamera::processFrame(MV_FRAME_OUT *stOutFrame)
         return cv::Mat();
     }
 
-    unsigned int width = stOutFrame->stFrameInfo.nExtendWidth ?
-        stOutFrame->stFrameInfo.nExtendWidth : stOutFrame->stFrameInfo.nWidth;
-    unsigned int height = stOutFrame->stFrameInfo.nExtendHeight ?
-        stOutFrame->stFrameInfo.nExtendHeight : stOutFrame->stFrameInfo.nHeight;
+    unsigned int width =
+        stOutFrame->stFrameInfo.nExtendWidth ? stOutFrame->stFrameInfo.nExtendWidth : stOutFrame->stFrameInfo.nWidth;
+    unsigned int height =
+        stOutFrame->stFrameInfo.nExtendHeight ? stOutFrame->stFrameInfo.nExtendHeight : stOutFrame->stFrameInfo.nHeight;
 
     // 针对彩色相机的像素处理逻辑
-    if (stOutFrame->stFrameInfo.enPixelType == PixelType_Gvsp_BayerRG8 || stOutFrame->stFrameInfo.enPixelType == PixelType_Gvsp_BayerBG8 ||
-        stOutFrame->stFrameInfo.enPixelType == PixelType_Gvsp_BayerGB8 || stOutFrame->stFrameInfo.enPixelType == PixelType_Gvsp_BayerGR8)
+    if (stOutFrame->stFrameInfo.enPixelType == PixelType_Gvsp_BayerRG8 ||
+        stOutFrame->stFrameInfo.enPixelType == PixelType_Gvsp_BayerBG8 ||
+        stOutFrame->stFrameInfo.enPixelType == PixelType_Gvsp_BayerGB8 ||
+        stOutFrame->stFrameInfo.enPixelType == PixelType_Gvsp_BayerGR8)
     {
         // 使用 OpenCV Bayer 解码
         cv::Mat bayerMat(height, width, CV_8UC1, stOutFrame->pBufAddr);
@@ -198,19 +203,19 @@ cv::Mat hardware::HikCamera::processFrame(MV_FRAME_OUT *stOutFrame)
             return cv::Mat();
         }
 
-        int idx = pool_index;
+        int      idx    = pool_index;
         cv::Mat &output = output_pool[idx];
 
         if (!output.empty() && output.u != nullptr && output.u->refcount > 1)
         {
             output = cv::Mat();
         }
-        
+
         output.create(height, width, CV_8UC3);
         cv::cvtColor(bayerMat, output, cvt_code);
 
         pool_index = (idx + 1) % kPoolCount;
-        return output;    
+        return output;
     }
     else if (stOutFrame->stFrameInfo.enPixelType == PixelType_Gvsp_RGB8_Packed)
     {
@@ -221,8 +226,7 @@ cv::Mat hardware::HikCamera::processFrame(MV_FRAME_OUT *stOutFrame)
     }
 
     const auto now = std::chrono::steady_clock::now();
-    if (pixel_log_time_ == std::chrono::steady_clock::time_point{} ||
-        now - pixel_log_time_ >= std::chrono::seconds(5))
+    if (pixel_log_time_ == std::chrono::steady_clock::time_point{} || now - pixel_log_time_ >= std::chrono::seconds(5))
     {
         MAS_LOG_ERROR("Unsupported HikCamera pixel format=0x{:08x}, size={}x{}, frame={}",
                       static_cast<uint32_t>(stOutFrame->stFrameInfo.enPixelType), width, height,
@@ -239,9 +243,9 @@ void hardware::HikCamera::logRecoveryLatencyIfPending()
         return;
     }
 
-    auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                      std::chrono::steady_clock::now().time_since_epoch())
-                      .count();
+    auto now_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count();
 
     int64_t t_disconnect = t_disconnect_signal_ms_.load(std::memory_order_relaxed);
     int64_t t_grab       = t_grab_started_ms_.load(std::memory_order_relaxed);
@@ -252,7 +256,6 @@ void hardware::HikCamera::logRecoveryLatencyIfPending()
         return;
     }
 
-    MAS_LOG_INFO(
-        "Recovery latency breakdown: open+OpenGrab={}ms, firstFrameAfterGrab={}ms, total={}ms",
-         (t_grab - t_disconnect), (now_ms - t_grab), (now_ms - t_disconnect));
+    MAS_LOG_INFO("Recovery latency breakdown: open+OpenGrab={}ms, firstFrameAfterGrab={}ms, total={}ms",
+                 (t_grab - t_disconnect), (now_ms - t_grab), (now_ms - t_disconnect));
 }

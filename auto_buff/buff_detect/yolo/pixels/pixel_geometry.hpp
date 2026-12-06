@@ -1,5 +1,5 @@
 #pragma once
-#include "../../buff_detector.hpp"
+#include "../observation/pose_output.hpp"
 
 #include <span>
 
@@ -13,8 +13,7 @@ namespace auto_buff
  * @param color 已确定的目标颜色，red 或 blue；此函数不重新判定颜色。
  * @return 原图坐标下的外轮廓点集合。
  */
-std::vector<std::vector<cv::Point>> yolo_color_contours(const cv::Mat &image, cv::Rect roi,
-                                                       EnemyColor color);
+std::vector<std::vector<cv::Point>> yolo_color_contours(const cv::Mat &image, cv::Rect roi, EnemyColor color);
 
 /**
  * @brief 用网络四端点及 R 的位置约束，选择板面外轮廓。
@@ -23,8 +22,7 @@ std::vector<std::vector<cv::Point>> yolo_color_contours(const cv::Mat &image, cv
  * @param color 已确定的板面颜色，red 或 blue。
  * @return 原图坐标下的板面轮廓；四点不完整或未找到符合约束的轮廓时为空。
  */
-std::vector<cv::Point> yolo_board_contour(const cv::Mat &image, const PoseDetection &pose,
-                                         EnemyColor color);
+std::vector<cv::Point> yolo_board_contour(const cv::Mat &image, const PoseDetection &pose, EnemyColor color);
 
 /**
  * @brief 提取 YOLO 检测的灯臂轮廓。
@@ -42,9 +40,9 @@ void extract_yolo_light_arm_contour(const cv::Mat &image, LightArm &arm);
  * @return RED、BLUE；颜色证据不足返回 UNKNOWN，不按电控要求硬填颜色。
  * @note 该函数仅用于抑制候选和确定像素搜索区域，不作为跟踪圆心。
  */
-EnemyColor yolo_observation_color(const cv::Mat &image, std::span<const cv::Point2d> tips,
-                                   cv::Point2d center, const cv::Rect2d &box);
-                                   
+EnemyColor yolo_observation_color(const cv::Mat &image, std::span<const cv::Point2d> tips, cv::Point2d center,
+                                  const cv::Rect2d &box);
+
 /**
  * @brief 从目标局部灯珠估计红蓝颜色，不依赖神经网络类别。
  * @param image 原始 BGR 图像。
@@ -53,4 +51,4 @@ EnemyColor yolo_observation_color(const cv::Mat &image, std::span<const cv::Poin
  * @return RED、BLUE；颜色证据不足返回 UNKNOWN，不按电控要求硬填颜色。
  */
 EnemyColor yolo_board_color(const cv::Mat &image, const Board &board, const cv::Rect2d &box);
-}
+} // namespace auto_buff

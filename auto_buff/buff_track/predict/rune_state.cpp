@@ -42,26 +42,24 @@ auto RuneState::center_in_world() const -> Eigen::Vector3d
     return {x, y, z};
 }
 
-auto RuneState::get_aimpoints() const -> AimPoints
+auto RuneState::get_aimpoints(rm_utils::Timestamp now) const -> AimPoints
 {
     // 预热由记录/实机时钟和模型初始化时刻共同决定，不依赖程序执行了多少帧。
     const auto converge_duration = std::chrono::seconds{sine_valid ? 6 : 3};
-    if (rm_utils::playback_now() - start_timestamp < converge_duration)
+    if (now - start_timestamp < converge_duration)
         return {};
 
-    const auto r_face = Eigen::AngleAxisd{face_yaw, Eigen::Vector3d::UnitZ()};
-
-    static constexpr std::array kBladeAnglesDeg = {0.0, 72.0, 144.0, 216.0, 288.0};
+    const auto r_face = rune_face_to_world(face_yaw);
 
     auto result = AimPoints{};
-    for (const auto &[deg, inactive] : std::views::zip(kBladeAnglesDeg, inactive))
+    for (const auto &[slot, is_inactive] : inactive | std::views::enumerate)
     {
-        if (!inactive)
+        if (!is_inactive)
             continue;
 
         auto aimpoint = AimPoint{};
         {
-            const auto alpha = rotation_angle + rm_utils::deg2rad(deg);
+            const auto alpha = rotation_angle + slot * 2.0 * std::numbers::pi / 5.0;
             const auto sin_a = std::sin(alpha);
             const auto cos_a = std::cos(alpha);
 
@@ -69,20 +67,16 @@ auto RuneState::get_aimpoints() const -> AimPoints
             const auto omega     = rotation_speed;
             const auto alpha_acc = sine_valid ? sine_a * sine_omega * std::cos(sine_phase) : 0.0;
 
-            const auto local = Eigen::Vector3d{
-                0.0,
-                -kRuneGlobalRadius * sin_a,
-                +kRuneGlobalRadius * cos_a,
-            };
+            const auto local   = rune_board_point(static_cast<int>(slot), rotation_angle);
             const auto local_v = Eigen::Vector3d{
+                kRuneGlobalRadius * cos_a * omega,
+                kRuneGlobalRadius * sin_a * omega,
                 0.0,
-                -kRuneGlobalRadius * cos_a * omega,
-                -kRuneGlobalRadius * sin_a * omega,
             };
             const auto local_a = Eigen::Vector3d{
+                kRuneGlobalRadius * cos_a * alpha_acc - kRuneGlobalRadius * sin_a * omega * omega,
+                kRuneGlobalRadius * sin_a * alpha_acc + kRuneGlobalRadius * cos_a * omega * omega,
                 0.0,
-                -kRuneGlobalRadius * cos_a * alpha_acc + kRuneGlobalRadius * sin_a * omega * omega,
-                -kRuneGlobalRadius * sin_a * alpha_acc - kRuneGlobalRadius * cos_a * omega * omega,
             };
 
             const auto world   = (Eigen::Vector3d{x, y, z} + r_face * local).eval();

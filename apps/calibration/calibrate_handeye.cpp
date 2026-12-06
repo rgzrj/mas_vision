@@ -10,7 +10,7 @@
 #include <opencv2/opencv.hpp>
 #include <yaml-cpp/yaml.h>
 
-#include "hardware/hikcamera/hikcamera.hpp"
+#include "hardware/camera/camera.hpp"
 #include "rm_utils/display/display.hpp"
 #include "mas_log.hpp"
 #include "math_tools.hpp"
@@ -58,43 +58,38 @@ int calibrate_handeye_main()
     // 读取配置
     YAML::Node config = YAML::LoadFile(CONFIG_PATH);
 
-    auto pattern_cols       = config["calibration"]["pattern_cols"].as<int>();
-    auto pattern_rows       = config["calibration"]["pattern_rows"].as<int>();
-    auto center_distance_mm = config["calibration"]["center_distance_mm"].as<float>();
+    auto     pattern_cols       = config["calibration"]["pattern_cols"].as<int>();
+    auto     pattern_rows       = config["calibration"]["pattern_rows"].as<int>();
+    auto     center_distance_mm = config["calibration"]["center_distance_mm"].as<float>();
     cv::Size pattern_size(pattern_cols, pattern_rows);
 
     auto camera_matrix_data  = config["calibration"]["camera_matrix"].as<std::vector<double>>();
     auto distort_coeffs_data = config["calibration"]["distort_coeffs"].as<std::vector<double>>();
-    if (camera_matrix_data.size() != 9)
-        throw std::runtime_error("Camera matrix must contain 9 values");
+    if (camera_matrix_data.size() != 9) throw std::runtime_error("Camera matrix must contain 9 values");
 
     cv::Mat camera_matrix = cv::Mat(3, 3, CV_64F, camera_matrix_data.data()).clone();
     cv::Mat distort_coeffs(distort_coeffs_data);
 
     auto R_gimbal2imubody_data = config["handeye_calibration"]["R_gimbal2imubody"].as<std::vector<double>>();
-    if (R_gimbal2imubody_data.size() != 9)
-        throw std::runtime_error("R_gimbal2imubody must contain 9 values");
+    if (R_gimbal2imubody_data.size() != 9) throw std::runtime_error("R_gimbal2imubody must contain 9 values");
 
     Eigen::Matrix3d R_gimbal2imubody = Eigen::Matrix<double, 3, 3, Eigen::RowMajor>(R_gimbal2imubody_data.data());
 
     // 初始化相机、串口和显示
-    auto &user_serial = UserSerial::getInstance("config/serial_config.yaml");
-    hardware::HikCamera camera(CONFIG_PATH);
-    if (!camera.openCamera())
-        throw std::runtime_error("Cannot open camera for hand-eye calibration");
+    auto                 &user_serial = UserSerial::getInstance("config/serial_config.yaml");
+    hardware::PoseHistory poses;
+    auto                  camera = hardware::Camera::create(CONFIG_PATH);
+    if (!camera->open()) throw std::runtime_error("Cannot open camera for hand-eye calibration");
 
-    auto &display       = rm_utils::Display::getInstance();
+    auto &display = rm_utils::Display::getInstance();
     display.start("sdl", CONFIG_PATH);
 
     CalibrationState calib_state;
-    const auto on_key = [&](int key)
+    const auto       on_key = [&](int key)
     {
-        if (key == 's')
-            calib_state.save_requested = true;
-        if (key == 'c')
-            calib_state.clear_requested = true;
-        if (key == 'q' || key == 27)
-            calib_state.quit_requested = true;
+        if (key == 's') calib_state.save_requested = true;
+        if (key == 'c') calib_state.clear_requested = true;
+        if (key == 'q' || key == 27) calib_state.quit_requested = true;
     };
 
     // 标定只接收姿态，不发送视觉控制包。
@@ -121,28 +116,25 @@ int calibrate_handeye_main()
     {
         // 处理窗口事件，再获取图像与曝光时刻配对的姿态。
         display.poll(nullptr, on_key);
-        user_serial.pollPose();
-        if (g_shutdown || calib_state.quit_requested)
-            break;
+        user_serial.pollPose(poses);
+        if (g_shutdown || calib_state.quit_requested) break;
 
-        auto frame = camera.getImage();
-        if (frame.frame.empty())
-            continue;
+        auto frame = camera->read(std::chrono::milliseconds(100));
+        if (frame.frame.empty()) continue;
 
-        cv::Mat image   = frame.frame.clone();
-        const auto pose = user_serial.awaitPose(frame.timestamp);
+        cv::Mat    image = frame.frame.clone();
+        const auto pose  = user_serial.awaitPose(poses, frame.timestamp);
 
         // 计算云台到世界的旋转
         Eigen::Matrix3d R_imubody2imuabs = Eigen::Matrix3d::Identity();
-        if (pose)
-            R_imubody2imuabs = pose->toRotationMatrix();
+        if (pose) R_imubody2imuabs = pose->toRotationMatrix();
 
         Eigen::Matrix3d R_gimbal2world = R_gimbal2imubody.transpose() * R_imubody2imuabs * R_gimbal2imubody;
         Eigen::Vector3d ypr            = rm_utils::eulers(R_gimbal2world, 2, 1, 0) * 57.3;
 
         // 检测标定板
         std::vector<cv::Point2f> centers_2d;
-        bool board_detected = cv::findCirclesGrid(image, pattern_size, centers_2d);
+        bool                     board_detected = cv::findCirclesGrid(image, pattern_size, centers_2d);
 
         // 处理保存请求
         const bool should_save     = calib_state.save_requested;
@@ -152,13 +144,13 @@ int calibrate_handeye_main()
         {
             // PnP求解标定板位姿
             cv::Mat rvec, tvec;
-            auto centers_3d_ = centers_3d(pattern_size, center_distance_mm);
+            auto    centers_3d_ = centers_3d(pattern_size, center_distance_mm);
             if (cv::solvePnP(centers_3d_, centers_2d, camera_matrix, distort_coeffs, rvec, tvec, false,
                              cv::SOLVEPNP_IPPE))
             {
                 // 计算R_world2gimbal
                 Eigen::Matrix3d R_world2gimbal = R_gimbal2world.transpose();
-                cv::Mat R_world2gimbal_cv;
+                cv::Mat         R_world2gimbal_cv;
                 cv::eigen2cv(R_world2gimbal, R_world2gimbal_cv);
                 cv::Mat t_world2gimbal = (cv::Mat_<double>(3, 1) << 0, 0, 0);
 
@@ -223,16 +215,17 @@ int calibrate_handeye_main()
         }
 
         // 发送到显示
-        display.set_time(std::chrono::duration<double>(frame.timestamp.time_since_epoch()).count());
-        display.display_add("HandEye Calibration", image, texts, {}, {}, 720, 540);
-        display.end_frame();
+        {
+            const auto display_frame = display.begin_frame(frame.timestamp);
+            display.display_add("HandEye Calibration", image, texts, {}, {}, 720, 540);
+        }
         display.poll(nullptr, on_key);
     }
 
     // 先停止接收任务，再关闭设备和显示。
     receiver.request_stop();
     receiver.join();
-    camera.closeCamera();
+    camera->close();
     user_serial.closeSerial();
     display.shutdown();
 
@@ -291,8 +284,7 @@ int calibrate_handeye_main()
     std::ofstream fout(CONFIG_PATH);
     fout << config_out;
     fout.close();
-    if (!fout)
-        throw std::runtime_error("Cannot save hand-eye calibration");
+    if (!fout) throw std::runtime_error("Cannot save hand-eye calibration");
 
     MAS_LOG_INFO("Saved calibration result to {}", CONFIG_PATH);
     MAS_LOG_INFO("相机同理想情况的偏角: yaw={:.2f} pitch={:.2f} roll={:.2f} degree", camera_ypr[0], camera_ypr[1],

@@ -28,15 +28,8 @@ public:
     /// 更新相机到世界的变换；动态相机在对应帧预测/校正前调用。
     auto update_transform(const Eigen::Isometry3d &transform) noexcept -> void;
 
-    /**
-     * @brief 由 R 和完整待击板求初始位姿，建立 EKF 与五板投影。
-     * @param icons 本帧全部 R 候选。
-     * @param bullseyes 已由适配层验证的符板观测。
-     * @param timestamp 本帧曝光时刻，也是该模型预热计时的起点。
-     * @return 几何初始化成功返回 true；失败时由外层继续等待观测。
-     */
-    auto init(std::span<const auto_buff::RuneIcon> icons, std::span<const auto_buff::RuneBullseye> bullseyes,
-              rm_utils::Timestamp timestamp) noexcept -> bool;
+    /// 用 pose 已求出的单帧几何解建立 EKF；同一帧不会再次执行 PnP。
+    auto init(const RunePose &pose, rm_utils::Timestamp timestamp) noexcept -> void;
     /**
      * @brief 按恒角速度推进 EKF 状态和协方差，并刷新投影及正弦相位。
      * @param dt 距上一帧的时间间隔，单位秒。

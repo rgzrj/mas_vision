@@ -285,6 +285,13 @@ void Display::end_frame()
         impl_->sdl->end_frame();
 }
 
+void Display::cancel_frame()
+{
+    std::lock_guard lock(impl_->mutex);
+    if (impl_->sdl)
+        impl_->sdl->begin_frame();
+}
+
 void Display::display_add(const std::string &name, const cv::Mat &image, const std::vector<DisplayText> &texts,
                           const std::vector<DisplayPoint> &points, const std::vector<DisplayLine> &lines, int width,
                           int)

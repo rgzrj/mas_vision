@@ -1,4 +1,5 @@
 camera:
+  backend: hik
   exposuretime: 4000.0
   gain: 15
 calibration:

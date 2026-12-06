@@ -5,7 +5,6 @@
 #include <cmath>
 #include <exception>
 #include <fstream>
-#include <iterator>
 #include <stdio.h>
 #include <string.h>
 
@@ -119,10 +118,6 @@ UserSerial::UserSerial(const std::string &config_path)
 
     recv_buffer_.reserve(1024);
     temp_read_buf_.resize(256);
-    has_received_data_.store(false);
-    // 初始化滑动窗口
-    // 初始时间戳设为 epoch，这样第一次循环一定会尝试去取数据
-
     try
     {
         serial_port =
@@ -159,16 +154,6 @@ void UserSerial::closeSerial()
     }
     isConnected = false;
     MAS_LOG_INFO("Serial port closed");
-}
-
-void UserSerial::set_mode(VisionMode mode)
-{
-    std::lock_guard lock(state_mutex_);
-    if (state_.mode != mode)
-    {
-        state_.mode = mode;
-        ++state_.epoch;
-    }
 }
 
 void UserSerial::sendPacketToSerial(SendPacket packet)
@@ -265,28 +250,29 @@ void UserSerial::receiveSerial()
                     const auto received_at = std::chrono::steady_clock::now();
                     // 队列满只丢姿态样本，不阻断模式和通信状态。
                     (void)data_queue_.try_push({q, received_at});
+                    VisionMode mode = AUTO_AIM_RED;
                     switch (packet.mode)
                     {
                     case 0:
-                        set_mode(VisionMode::AUTO_AIM_RED);
+                        mode = VisionMode::AUTO_AIM_RED;
                         break;
                     case 1:
-                        set_mode(VisionMode::AUTO_AIM_BLUE);
+                        mode = VisionMode::AUTO_AIM_BLUE;
                         break;
                     case 2:
-                        set_mode(VisionMode::SMALL_RUNE_RED);
+                        mode = VisionMode::SMALL_RUNE_RED;
                         break;
                     case 3:
-                        set_mode(VisionMode::SMALL_RUNE_BLUE);
+                        mode = VisionMode::SMALL_RUNE_BLUE;
                         break;
                     case 4:
-                        set_mode(VisionMode::BIG_RUNE_RED);
+                        mode = VisionMode::BIG_RUNE_RED;
                         break;
                     case 5:
-                        set_mode(VisionMode::BIG_RUNE_BLUE);
+                        mode = VisionMode::BIG_RUNE_BLUE;
                         break;
                     default:
-                        set_mode(VisionMode::AUTO_AIM_RED);
+                        mode = VisionMode::AUTO_AIM_RED;
                         MAS_LOG_WARN("[UserSerial] Invalid mode: {}", packet.mode);
                         break;
                     }
@@ -297,9 +283,15 @@ void UserSerial::receiveSerial()
                             referee_data_ = packet.referee_data;
                         }
 #endif
-                        const auto received_ms = std::chrono::duration_cast<std::chrono::milliseconds>(received_at.time_since_epoch()).count();
-                        last_data_receive_ms_.store(received_ms);
-                        has_received_data_.store(true);
+                        {
+                            std::lock_guard lock(state_mutex_);
+                            if (state_.mode != mode)
+                            {
+                                state_.mode = mode;
+                                ++state_.epoch;
+                            }
+                            latest_pose_ = QuaternionWithTimestamp{q, received_at};
+                        }
                 }
                 recv_buffer_.erase(recv_buffer_.begin(), recv_buffer_.begin() + RX_FRAME_SIZE);
             }
@@ -341,15 +333,12 @@ void UserSerial::reconnect()
     {
         std::lock_guard lock(state_mutex_);
         ++state_.epoch;
+        pose_cutoff_ = std::chrono::steady_clock::now();
+        latest_pose_.reset();
     }
-    pose_cutoff_ns_.store(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
-            .count());
     recv_buffer_.clear();
 
-    // data_queue_ 是单生产者/单消费者队列，重连线程不能从生产者侧 pop。上层靠标志位拒绝使用旧数据
-    has_received_data_.store(false);
-    last_data_receive_ms_.store(0);
+    // 重连线程不能从 SPSC 生产者侧 pop；消费者根据快照边界丢弃旧样本。
 
     try
     {
@@ -368,86 +357,65 @@ void UserSerial::reconnect()
     }
 }
 
+UserSerial::PoseSnapshot UserSerial::latestPose() const
+{
+    std::lock_guard lock(state_mutex_);
+    const auto now   = std::chrono::steady_clock::now();
+    const bool valid = isConnected && latest_pose_ && latest_pose_->timestamp >= pose_cutoff_ &&
+                       latest_pose_->timestamp <= now &&
+                       now - latest_pose_->timestamp <= std::chrono::milliseconds(data_timeout_ms_);
+    return {latest_pose_, state_, pose_cutoff_, valid};
+}
+
 bool UserSerial::isQuaternionValid() const
 {
-    const auto age_ms = quaternionAgeMs();
-    return age_ms >= 0 && age_ms <= data_timeout_ms_;
+    return latestPose().valid;
 }
 
 int64_t UserSerial::quaternionAgeMs() const
 {
-    if (!has_received_data_.load()) return -1;
-
-    const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                            std::chrono::steady_clock::now().time_since_epoch())
-                            .count();
-    return now_ms - last_data_receive_ms_.load();
+    const auto snapshot = latestPose();
+    if (!snapshot.sample)
+        return -1;
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
+                                                                 snapshot.sample->timestamp)
+        .count();
 }
 
-void UserSerial::pollPose()
+void UserSerial::pollPose(hardware::PoseHistory &history)
 {
-    const auto cutoff = std::chrono::steady_clock::time_point(std::chrono::nanoseconds(pose_cutoff_ns_.load()));
-    while (!pose_history_.empty() && pose_history_.front().timestamp < cutoff)
-        pose_history_.pop_front();
+    history.discard_before(latestPose().valid_from);
     while (auto *sample = data_queue_.front())
     {
-        if (sample->timestamp >= cutoff &&
-            (pose_history_.empty() || sample->timestamp > pose_history_.back().timestamp))
-        {
-            pose_history_.push_back(*sample);
-            while (pose_history_.size() > 5000 ||
-                   (!pose_history_.empty() &&
-                    sample->timestamp - pose_history_.front().timestamp > std::chrono::seconds(2)))
-                pose_history_.pop_front();
-        }
+        history.push(*sample);
         data_queue_.pop();
     }
+    // 消费期间可能发生重连，再次应用边界，不能重新接受上一连接的样本。
+    history.discard_before(latestPose().valid_from);
 }
 
-std::optional<Eigen::Quaterniond> UserSerial::poseAt(std::chrono::steady_clock::time_point t)
+std::optional<Eigen::Quaterniond> UserSerial::poseAt(hardware::PoseHistory &history,
+                                                     std::chrono::steady_clock::time_point t)
 {
-    pollPose();
-    if (!isQuaternionValid())
+    pollPose(history);
+    const auto snapshot = latestPose();
+    if (!snapshot.valid || t < snapshot.valid_from)
         return {};
-    return interpolate_pose(t, std::chrono::milliseconds(data_timeout_ms_));
+    return history.at(t, std::chrono::milliseconds(data_timeout_ms_));
 }
 
-std::optional<Eigen::Quaterniond> UserSerial::awaitPose(std::chrono::steady_clock::time_point t)
+std::optional<Eigen::Quaterniond> UserSerial::awaitPose(hardware::PoseHistory &history,
+                                                        std::chrono::steady_clock::time_point t)
 {
-    auto pose           = poseAt(t);
+    auto pose           = poseAt(history, t);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(5);
-    // 仅等待尚未到达的后点；早于历史窗口的帧不能靠等待修复。
+    // 只等待尚未到达的后点；越界旧帧和过大间隔均不能靠等待修复。
     while (!pose && isQuaternionValid() &&
-           (pose_history_.empty() ? std::chrono::steady_clock::time_point{} : pose_history_.back().timestamp) < t &&
+           history.latest_timestamp().value_or(std::chrono::steady_clock::time_point{}) < t &&
            std::chrono::steady_clock::now() < deadline && !g_shutdown)
     {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        pose = poseAt(t);
+        pose = poseAt(history, t);
     }
     return pose;
-}
-
-Eigen::Quaterniond UserSerial::q(std::chrono::steady_clock::time_point t)
-{
-    // 兼容已有独立串口工具；生产链路使用 poseAt 的显式有效性。
-    pollPose();
-    return interpolate_pose(t).value_or(pose_history_.empty() ? Eigen::Quaterniond::Identity()
-                                                              : pose_history_.back().quaternion);
-}
-
-std::optional<Eigen::Quaterniond> UserSerial::interpolate_pose(std::chrono::steady_clock::time_point time,
-                                                               std::chrono::steady_clock::duration max_gap) const
-{
-    if (pose_history_.empty() || time < pose_history_.front().timestamp || time > pose_history_.back().timestamp)
-        return {};
-    const auto right = std::lower_bound(pose_history_.begin(), pose_history_.end(), time,
-                                        [](const auto &p, auto t) { return p.timestamp < t; });
-    if (right->timestamp == time)
-        return right->quaternion;
-    const auto left = std::prev(right);
-    if (right->timestamp - left->timestamp > max_gap)
-        return {};
-    const double interval = std::chrono::duration<double>(right->timestamp - left->timestamp).count();
-    const double ratio    = std::chrono::duration<double>(time - left->timestamp).count() / interval;
-    return left->quaternion.slerp(ratio, right->quaternion).normalized();
 }

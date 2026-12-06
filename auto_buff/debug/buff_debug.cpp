@@ -1,5 +1,6 @@
 #include "buff_debug.hpp"
 #include "buff_blueprints.hpp"
+#include "visualize/detect_debug.hpp"
 #include "visualize/shoot_debug.hpp"
 #include "visualize/track_debug.hpp"
 
@@ -46,31 +47,14 @@ void BuffDebug::configure_layout(unsigned mask, bool realtime)
 
 BuffDebug::BuffDebug(const std::filesystem::path &config) : views_(configure_layout(config)) {}
 
-std::unique_lock<std::mutex> BuffDebug::begin_frame(std::chrono::steady_clock::time_point timestamp) const
+rm_utils::Display::Frame BuffDebug::begin_frame(std::chrono::steady_clock::time_point timestamp) const
 {
-    if (!views_)
-        return {};
-
-    auto &display = rm_utils::Display::getInstance();
-    std::unique_lock lock(display.frame_mutex());
-    display.set_time(std::chrono::duration<double>(timestamp.time_since_epoch()).count());
-    return lock;
+    return views_ ? rm_utils::Display::getInstance().begin_frame(timestamp) : rm_utils::Display::Frame{};
 }
 
 void BuffDebug::pose_unavailable(const cv::Mat &image) const
 {
     unavailable(image, views_, "Pose unavailable");
-
-    if (views_ & 2)
-        TrackDebug::clear();
-    if (views_ & 4)
-        ShootDebug::clear();
-}
-
-void BuffDebug::end_frame() const
-{
-    if (views_)
-        rm_utils::Display::getInstance().end_frame();
 }
 
 BuffDebugBase::BuffDebugBase(bool enabled, const std::string &window_name)
@@ -106,6 +90,13 @@ void BuffDebugBase::show(const cv::Mat &image, std::vector<rm_utils::DisplayText
 
 void BuffDebug::unavailable(const cv::Mat &image, unsigned views, const std::string &status, bool include_detect)
 {
+    if (include_detect && (views & 1))
+        DetectDebug::clear();
+    if (views & 2)
+        TrackDebug::clear();
+    if (views & 4)
+        ShootDebug::clear();
+
     if (image.empty())
         return;
 

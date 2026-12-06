@@ -24,24 +24,9 @@ const char *appearance_name(Appearance value)
     }
 }
 
-// 保留原始分数供曲线诊断；完整原始坐标仍由帧报告保存，不重复叠在最终观测上。
-void log_raw_pose(const std::vector<PoseDetection> &objects, const BuffDetector::Detection &result, const std::string &window_name)
+void log_counts(const BuffDetector::Detection &result)
 {
     auto &display = rm_utils::Display::getInstance();
-    // 候选序号只是当前帧排序，不代表跨帧目标 ID；R 分数与目标分类分数分别记录。
-    for (std::size_t n = 0; n < objects.size(); ++n)
-    {
-        const auto &pose  = objects[n];
-        const auto prefix = "detect/confidence/candidate_" + std::to_string(n);
-        display.scalar("detect/classes/candidate_" + std::to_string(n), pose.state);
-        display.scalar(prefix + "/object_score", pose.score);
-        for (int k = 0; k < 5; ++k)
-        {
-            display.scalar(prefix + "/point_" + std::to_string(k) + "_score", pose.point_scores[k]);
-        }
-    }
-    // 清空旧图层，避免复用显示路径时残留原始点和编号。
-    display.points2d(window_name + "/image/raw_pose", {});
     display.scalar("detect/count/markers", double(result.markers.size()));
     display.scalar("detect/count/boards", double(result.boards.size()));
     display.scalar("detect/count/light_arms", double(result.light_arms.size()));
@@ -57,7 +42,7 @@ void DetectDebug::draw(const BuffDetector::Detection &detection, const cv::Mat &
     const double processing_fps = update_fps();
     auto &display               = rm_utils::Display::getInstance();
     if (display.values_enabled())
-        log_raw_pose(detection.raw_poses, detection, "detect");
+        log_counts(detection);
     if (!display.image_due())
         return;
 
@@ -74,14 +59,7 @@ void DetectDebug::draw(const BuffDetector::Detection &detection, const cv::Mat &
                      {255, 255, 0, 255},
                      1,
                      true});
-    texts.push_back({"Candidates=" + std::to_string(detection.raw_poses.size()) +
-                         " arms=" + std::to_string(detection.light_arms.size()),
-                     16,
-                     78,
-                     24,
-                     {0, 255, 255, 255},
-                     1,
-                     true});
+    texts.push_back({"Arms=" + std::to_string(detection.light_arms.size()), 16, 78, 24, {0, 255, 255, 255}, 1, true});
 
     const auto score_text = [](const char *prefix, double score)
     {
@@ -143,10 +121,10 @@ void DetectDebug::draw(const BuffDetector::Detection &detection, const cv::Mat &
     for (const auto &arm : detection.light_arms)
     {
         const cv::Point2d *label_point = nullptr;
-        for (int k : PoseDetection::leaf_indices)
-            if (arm.pose.valid[k])
+        for (std::size_t k = 0; k < arm.arm_points.size(); ++k)
+            if (arm.arm_points_valid[k])
             {
-                const auto &point = arm.pose.points[k];
+                const auto &point = arm.arm_points[k];
                 points.push_back({cvRound(point.x), cvRound(point.y), {0, 210, 255, 255}, 4});
                 if (!label_point)
                     label_point = &point;
@@ -162,7 +140,7 @@ void DetectDebug::draw(const BuffDetector::Detection &detection, const cv::Mat &
 void DetectDebug::clear()
 {
     if (rm_utils::Display::getInstance().values_enabled())
-        log_raw_pose({}, BuffDetector::Detection{}, "detect");
+        log_counts(BuffDetector::Detection{});
 }
 
 } // namespace auto_buff

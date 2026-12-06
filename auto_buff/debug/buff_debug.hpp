@@ -4,7 +4,6 @@
 
 #include <chrono>
 #include <filesystem>
-#include <mutex>
 #include <opencv2/core/mat.hpp>
 #include <string>
 #include <vector>
@@ -22,10 +21,8 @@ class BuffDebug
 public:
     explicit BuffDebug(const std::filesystem::path &config);
 
-    // 锁随调用方的帧作用域释放，保证同一帧的绘制使用同一个时间戳。
-    std::unique_lock<std::mutex> begin_frame(std::chrono::steady_clock::time_point timestamp) const;
+    [[nodiscard]] rm_utils::Display::Frame begin_frame(std::chrono::steady_clock::time_point timestamp) const;
     void pose_unavailable(const cv::Mat &image) const;
-    void end_frame() const;
 
     /**
      * @brief 读取各模块的图像调试开关
@@ -54,7 +51,7 @@ public:
      * @param views 已启用的窗口位掩码
      * @param status 待显示的状态文字
      * @param include_detect true 同时清理检测窗口，false 保留本帧检测结果
-     * @details 只更新状态文字；曲线由对应调试子类清理，不运行算法
+     * @details 同时清理对应曲线；不运行算法
      */
     static void unavailable(const cv::Mat &image, unsigned views, const std::string &status,
                             bool include_detect = false);

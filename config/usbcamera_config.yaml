@@ -1,5 +1,6 @@
+camera:
+  backend: usb
 usbcamera:
-  enable: false          # 是否启用 USB 相机
   device_path: /dev/video0  # USB 相机设备路径
   width: 1280           # 图像宽度
   height: 720            # 图像高度

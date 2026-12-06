@@ -47,18 +47,21 @@ int main(int argc, char *argv[])
         std::signal(SIGINT, stop_signal);
         const auto start = std::chrono::steady_clock::now();
         auto next_print  = start;
+        hardware::PoseHistory poses;
         while (
             !interrupted &&
             (seconds == 0 || std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < seconds))
         {
             serial.receiveSerial();
+            serial.pollPose(poses);
             const auto now = std::chrono::steady_clock::now();
             if (now >= next_print)
             {
                 std::cout << "mode=" << int(serial.getVisionMode()) << " age_ms=" << serial.quaternionAgeMs();
-                if (serial.isQuaternionValid())
+                const auto pose = serial.latestPose();
+                if (pose.valid && pose.sample)
                 {
-                    const auto q = serial.q(now);
+                    const auto &q = pose.sample->quaternion;
                     std::cout << " q_wxyz=" << q.w() << ',' << q.x() << ',' << q.y() << ',' << q.z();
                 }
                 std::cout << '\n';

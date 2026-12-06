@@ -142,17 +142,11 @@ void TrackDebug::draw(const TrackResult &result, const cv::Mat &image)
             points.push_back({cvRound(feature.point.x), cvRound(feature.point.y), {0, 255, 255, 255}, 5});
     }
     for (std::size_t i = 0; i < texts.size(); ++i)
-    {
-        auto &text         = texts[i];
-        text.image_overlay = true;
-        text.x             = 16;
-        text.y             = 12 + int(i) * 32;
-        text.size          = 24;
-    }
-    const int legend_y = 12 + int(texts.size()) * 32;
-    texts.push_back({"Yellow: prior", 16, legend_y, 24, {255, 255, 0, 255}, 1, true});
-    texts.push_back({"Green: matched", 300, legend_y, 24, {0, 255, 0, 255}, 1, true});
-    texts.push_back({"Cyan: future", 640, legend_y, 24, {0, 255, 255, 255}, 1, true});
+        texts[i].image_overlay = true;
+    constexpr int legend_y = 150;
+    texts.push_back({"Yellow: prior", 20, legend_y, 14, {255, 255, 0, 255}, 1, true});
+    texts.push_back({"Green: matched", 150, legend_y, 14, {0, 255, 0, 255}, 1, true});
+    texts.push_back({"Cyan: future", 300, legend_y, 14, {0, 255, 255, 255}, 1, true});
     show(image, texts, points, lines);
 }
 

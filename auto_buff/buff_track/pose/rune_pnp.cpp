@@ -1,7 +1,6 @@
 #define OPENCV_DISABLE_EIGEN_TENSOR_SUPPORT
 #include "rune_pnp.hpp"
 
-#include "rm_utils/algorithm/conversion.hpp"
 #include "auto_buff/buff_types.hpp"
 
 #include <Eigen/Geometry>
@@ -137,15 +136,7 @@ auto SingleRunePnpSolution::solve(const RuneBullseye &board, cv::Point2d icon, c
         std::vector<cv::Point3f> object_points;
         object_points.reserve(RunePagePoints::kPoints.size());
         for (const auto &point : RunePagePoints::kPoints)
-        {
-            const auto p_flu = point;
-            const auto p_ocv = rm_utils::util::flu2opencv_position(p_flu);
-            object_points.push_back(cv::Point3f{
-                static_cast<float>(p_ocv.x()),
-                static_cast<float>(p_ocv.y()),
-                static_cast<float>(p_ocv.z()),
-            });
-        }
+            object_points.emplace_back(point.x(), point.y(), point.z());
         const auto image_points = std::vector(ordered->begin(), ordered->end());
 
         // 旋转向量和平移向量
@@ -170,9 +161,8 @@ auto SingleRunePnpSolution::solve(const RuneBullseye &board, cv::Point2d icon, c
         auto rotation_eigen_opencv = Eigen::Matrix3d{};
         cv::cv2eigen(rotation_opencv, rotation_eigen_opencv);
 
-        result.xyz_in_camera = rm_utils::util::opencv2flu_position(translation_eigen_opencv);
-        result.q_rune2camera =
-            Eigen::Quaterniond{rm_utils::util::opencv2flu_rotation(rotation_eigen_opencv)}.normalized();
+        result.xyz_in_camera = translation_eigen_opencv;
+        result.q_rune2camera = Eigen::Quaterniond{rotation_eigen_opencv}.normalized();
     }
     catch (cv::Exception const &)
     {

@@ -65,7 +65,7 @@ def collect(core, ov, model_path, model):
     paths = [model_path]
     if model_path.suffix == ".xml":
         paths.append(model_path.with_suffix(".bin"))
-    sources = ("auto_buff/buff_detect/yolo/yolo.cpp", "apps/main.cpp", "threads/buff_thread/buff_thread.cpp")
+    sources = ("auto_buff/buff_detect/yolo/yolo.cpp", "apps/main.cpp", "runtime/buff_pipeline/buff_pipeline.cpp")
     cache = ROOT / "build/CMakeCache.txt"
     cache_keys = ("OpenVINO_DIR:", "OpenCV_DIR:", "CMAKE_BUILD_TYPE:", "CMAKE_CXX_COMPILER:", "BUILD_TESTING:")
     return {

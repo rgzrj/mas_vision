@@ -41,13 +41,10 @@ void save_model(const std::filesystem::path &path)
     ov::serialize(std::make_shared<ov::Model>(ov::OutputVector{value}, ov::ParameterVector{input}), path.string());
 }
 
-void check(const auto_buff::BuffDetector::Detection &result, auto_buff::EnemyColor color, auto_buff::RuneMode mode,
-           double score)
+void check(const auto_buff::BuffDetector::Detection &result, auto_buff::EnemyColor color, auto_buff::RuneMode mode)
 {
     tests::require(result.mode == mode && result.boards.size() == 1 && result.boards[0].color == color,
                    "Frame color/mode was replaced by later settings");
-    tests::require(result.raw_poses.size() == 1 && std::abs(result.raw_poses[0].score - score) < .02,
-                   "Result order or input tensor changed");
     tests::require(cv::norm(result.boards[0].center - cv::Point2d(100, 100)) < 1e-4,
                    "Shared preprocessing/decoding changed point geometry");
 }
@@ -103,11 +100,11 @@ TEST_MAIN
                 tests::require(!detector->submit({}, 9), "Full CPU slot consumed a new input");
                 detector->BuffDetector_Set_Color(EnemyColor::BLUE);
                 auto first = collect(*detector);
-                check(first, EnemyColor::RED, RuneMode::small, .9);
+                check(first, EnemyColor::RED, RuneMode::small);
                 tests::require(first.image.data == red.data && first.seconds == 1,
                                "Frame image or exposure timestamp changed");
                 tests::require(detector->submit(blue, 2, RuneMode::big), "Collect did not free the CPU slot");
-                check(collect(*detector), EnemyColor::BLUE, RuneMode::big, .6);
+                check(collect(*detector), EnemyColor::BLUE, RuneMode::big);
                 tests::require(!detector->collect(), "Collected frame was returned twice");
 
                 // 空观测是一次完成检测，不等同于尚无完成结果。
@@ -156,13 +153,13 @@ TEST_MAIN
             tests::require(!detector->submit({}, 7), "Completed but uncollected request freed a slot");
 
             auto first = collect(*detector);
-            check(first, EnemyColor::RED, RuneMode::small, .9);
+            check(first, EnemyColor::RED, RuneMode::small);
             tests::require(first.seconds == 5 && first.image.data == red.data, "GPU frame metadata mismatch");
             tests::require(detector->submit(red, 7), "GPU collect did not release a slot");
             auto second = collect(*detector);
-            check(second, EnemyColor::BLUE, RuneMode::big, .6);
+            check(second, EnemyColor::BLUE, RuneMode::big);
             tests::require(second.seconds == 6 && second.image.data == blue.data, "GPU FIFO order changed");
-            check(collect(*detector), EnemyColor::RED, RuneMode::unknown, .9);
+            check(collect(*detector), EnemyColor::RED, RuneMode::unknown);
             tests::require(!detector->collect(), "GPU returned a frame twice");
             tests::require(detector->submit(blue, 8), "GPU reuse failed"); // 析构时仍有在途请求。
         });

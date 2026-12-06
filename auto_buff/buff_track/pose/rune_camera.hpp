@@ -34,7 +34,7 @@ public:
     /**
      * @brief 根据曝光时刻的 IMU 姿态更新相机到世界变换。
      * @return 转换后的云台到世界四元数，供本帧调试显示使用。
-     * @note IMU 基变换、光学轴变换和手眼平移均在此处理，输入四元数顺序为 wxyz。
+     * @note IMU 基变换和手眼平移均在此处理；相机侧始终使用 OpenCV 轴，输入四元数顺序为 wxyz。
      */
     Eigen::Quaterniond set_imu_orientation(const Eigen::Quaterniond &q_imubody2world);
 
@@ -43,7 +43,7 @@ private:
     cv::Mat distort_coeffs_; // k1、k2、p1、p2、k3。
 
     Eigen::Isometry3d T_camera2world_    = Eigen::Isometry3d::Identity(); // 当前相机到世界变换。
-    Eigen::Isometry3d T_camera2gimbal_   = Eigen::Isometry3d::Identity(); // 内部 FLU 相机到云台的固定变换。
+    Eigen::Isometry3d T_camera2gimbal_   = Eigen::Isometry3d::Identity(); // OpenCV 相机到云台的固定变换。
     Eigen::Quaterniond q_gimbal2imubody_ = Eigen::Quaterniond::Identity();
 };
 } // namespace auto_buff

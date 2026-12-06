@@ -1,7 +1,6 @@
 #include "rune_pose.hpp"
 #include "rune_projection.hpp"
 #include "rm_utils/algorithm/math_tools.hpp"
-#include "rm_utils/algorithm/conversion.hpp"
 #include "rm_utils/algorithm/reprojection.hpp"
 #include "auto_buff/buff_track/pose/rune_pnp.hpp"
 #include <Eigen/Geometry>
@@ -28,7 +27,7 @@ struct PoseSolver
     {
         Eigen::Vector3d center_in_world{Eigen::Vector3d::Zero()};
         double face_yaw_in_world = 0.0;
-        double rotation_angle = 0.0;
+        double rotation_angle    = 0.0;
 
         cv::Point2d icon_pixel;
         cv::Point2d seed_pixel;
@@ -60,21 +59,12 @@ struct PoseSolver
         if (!image_points_opt)
             return std::nullopt;
 
-        const auto rotation_opencv    = rm_utils::util::flu2opencv_rotation(q_rune2camera.toRotationMatrix());
-        const auto translation_opencv = rm_utils::util::flu2opencv_position(xyz_in_camera);
-
-        auto camera_points = std::array<cv::Point3f, 5>{};
+        auto camera_points = std::array<cv::Point3d, 5>{};
         for (const auto &[index, point] : RunePagePoints::kPoints | std::views::enumerate)
         {
-            const auto p_local_flu = point;
-            const auto p_local_ocv = rm_utils::util::flu2opencv_position(p_local_flu);
-            const auto p_camera    = rotation_opencv * p_local_ocv + translation_opencv;
+            const auto p_camera = q_rune2camera * point + xyz_in_camera;
 
-            camera_points[static_cast<std::size_t>(index)] = cv::Point3f{
-                static_cast<float>(p_camera.x()),
-                static_cast<float>(p_camera.y()),
-                static_cast<float>(p_camera.z()),
-            };
+            camera_points[static_cast<std::size_t>(index)] = cv::Point3d{p_camera.x(), p_camera.y(), p_camera.z()};
         }
 
         // 计算五点的重投影误差平方和与最大误差，避免只信任 PnP 成功标志。
@@ -188,31 +178,30 @@ struct PoseSolver
         const auto q_camera2world = Eigen::Quaterniond(observable.T_camera2world.rotation());
         const auto t_camera2world = Eigen::Vector3d(observable.T_camera2world.translation());
 
-        auto candidate         = InitCandidate{};
+        auto candidate          = InitCandidate{};
         const auto R_rune2world = (q_camera2world * q_rune2camera).normalized().toRotationMatrix();
-        const auto face_x_odom  = R_rune2world.col(0);
-        constexpr auto kYawEps = 1e-6;
-        if (face_x_odom.head<2>().squaredNorm() <= kYawEps)
+        const auto face_normal  = R_rune2world.col(2);
+        constexpr auto kYawEps  = 1e-6;
+        if (face_normal.head<2>().squaredNorm() <= kYawEps)
             return std::nullopt;
 
-        const auto pitch = std::asin(std::abs(face_x_odom.z()));
+        const auto pitch = std::asin(std::abs(face_normal.z()));
         if (pitch > rm_utils::deg2rad(config.init_pitch_bound))
             return std::nullopt;
 
-        const auto base_yaw      = std::atan2(face_x_odom.y(), face_x_odom.x());
+        const auto base_yaw       = std::atan2(face_normal.y(), face_normal.x());
         candidate.center_in_world = q_camera2world * xyz_in_camera + t_camera2world;
-        candidate.seed_sse       = seed_error->first;
-        candidate.seed_max_error = seed_error->second;
+        candidate.seed_sse        = seed_error->first;
+        candidate.seed_max_error  = seed_error->second;
 
         {
-            const auto face_x_camera =
+            const auto normal_in_camera =
                 q_camera2world.conjugate() * Eigen::Vector3d{std::cos(base_yaw), std::sin(base_yaw), 0.0};
-            if (face_x_camera.x() <= 0.0)
+            if (normal_in_camera.z() <= 0.0)
                 return std::nullopt;
 
-            const auto r_yaw_inv    = Eigen::AngleAxisd{-base_yaw, Eigen::Vector3d::UnitZ()}.toRotationMatrix();
-            const auto r_seed_local = r_yaw_inv * R_rune2world;
-            const auto seed_angle   = std::atan2(-r_seed_local(1, 2), r_seed_local(2, 2));
+            const auto r_seed_local = rune_face_to_world(base_yaw).transpose() * R_rune2world;
+            const auto seed_angle   = std::atan2(r_seed_local(1, 0), r_seed_local(0, 0));
 
             const auto layout_score = evaluate_reduced_layout(icon, seed, other_inactive_bullseyes,
                                                               candidate.center_in_world, base_yaw, seed_angle);

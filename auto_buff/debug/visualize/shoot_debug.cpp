@@ -29,8 +29,8 @@ void ShootDebug::draw(const TrackResult &track, const std::optional<RuneShooter:
     if (track.gimbal_orientation)
     {
         const Eigen::Vector3d forward = *track.gimbal_orientation * Eigen::Vector3d::UnitX();
-        gimbal_angles = std::pair{std::atan2(forward.y(), forward.x()),
-                                  std::atan2(-forward.z(), std::hypot(forward.x(), forward.y()))};
+        gimbal_angles                 = std::pair{std::atan2(forward.y(), forward.x()),
+                                                  std::atan2(-forward.z(), std::hypot(forward.x(), forward.y()))};
     }
     if (values)
     {
@@ -101,13 +101,7 @@ void ShootDebug::draw(const TrackResult &track, const std::optional<RuneShooter:
         texts.push_back({timing.str(), 10, 144, 16});
     }
     for (std::size_t i = 0; i < texts.size(); ++i)
-    {
-        auto &text         = texts[i];
-        text.image_overlay = true;
-        text.x             = 16;
-        text.y             = 12 + int(i) * 32;
-        text.size          = 24;
-    }
+        texts[i].image_overlay = true;
     show(image, texts, {}, {});
 }
 

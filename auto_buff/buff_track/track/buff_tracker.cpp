@@ -3,6 +3,7 @@
 #include "mas_log.hpp"
 #include "../predict/rune_predictor.hpp"
 #include "../pose/big_activated.hpp"
+#include "../pose/rune_pose.hpp"
 #include <Eigen/Geometry>
 #include <cmath>
 #include <stdexcept>
@@ -110,7 +111,6 @@ TrackResult RmcsTracker::update_model(const BuffDetector::Detection &detection, 
     }
     const auto stamp =
         rm_utils::Timestamp{} + std::chrono::duration_cast<rm_utils::Duration>(std::chrono::duration<double>(seconds));
-    rm_utils::playback_timestamp = stamp;
     // 公共 BuffDetector::Detection 只在适配层转换一次；模型只消费 R 和符板的几何观测。
     std::vector<auto_buff::RuneIcon> icons;
     std::vector<auto_buff::RuneBullseye> bullseyes;
@@ -136,14 +136,33 @@ TrackResult RmcsTracker::update_model(const BuffDetector::Detection &detection, 
         bullseyes.push_back(converted);
     }
     TrackResult result;
+
+    // 未初始化时只求一次单帧位姿；已有模型时直接复用当前空间状态。
+    std::optional<RunePose> frame_pose;
+    if (model_)
+    {
+        model_->update_transform(camera_.camera_to_world());
+        // 先把历史模型推进到本帧，再用该位姿重建本帧大符灯臂。
+        model_->predict(seconds - last_time_, stamp);
+        const auto state = model_->state();
+        frame_pose       = RunePose{state.center_in_world(), state.face_yaw, state.rotation_angle, {}, {}};
+    }
+    else
+    {
+        frame_pose = solve_rune_pose(config_, camera_.camera_matrix(), camera_.distort_coeffs(),
+                                     camera_.camera_to_world(), icons, bullseyes);
+    }
+
     if (!detection.light_arms.empty())
     {
         std::vector<LightArm> arms;
         for (const auto &arm : detection.light_arms)
             if (arm.color == color_)
                 arms.push_back(arm);
-        result.geometry_boards = reconstruct_big_activated(arms, camera_.camera_matrix(), camera_.distort_coeffs(),
-                                                           camera_.camera_to_world(), config_, icons, bullseyes);
+        if (frame_pose)
+            result.geometry_boards =
+                reconstruct_big_activated(arms, camera_.camera_matrix(), camera_.distort_coeffs(),
+                                          camera_.camera_to_world(), config_, *frame_pose, bullseyes);
         for (const auto &board : result.geometry_boards)
         {
             auto_buff::RuneBullseye converted{};
@@ -162,8 +181,9 @@ TrackResult RmcsTracker::update_model(const BuffDetector::Detection &detection, 
         auto model = std::make_unique<auto_buff::RuneModel>(config_);
         model->update_camera(camera_.camera_matrix(), camera_.distort_coeffs());
         model->update_transform(camera_.camera_to_world());
-        if (model->init(icons, bullseyes, stamp))
+        if (frame_pose)
         {
+            model->init(*frame_pose, stamp);
             model_          = std::move(model);
             corrected_time_ = seconds;
             initialized_now = true;
@@ -181,9 +201,7 @@ TrackResult RmcsTracker::update_model(const BuffDetector::Detection &detection, 
     }
     else
     {
-        model_->update_transform(camera_.camera_to_world());
-        // 遮挡期间仍推进时间和协方差；空 correct 只刷新投影，不产生拟合样本。
-        model_->predict(seconds - last_time_, stamp);
+        // 遮挡期间仍保留预测状态；空 correct 只刷新投影，不产生拟合样本。
         bool pending_corrected = model_->correct(icons, bullseyes);
         // 原版返回“待击板已校正”；仅 R 或已激活圆环校正不刷新丢失计时。
         if (pending_corrected)
@@ -218,7 +236,7 @@ TrackResult RmcsTracker::update_model(const BuffDetector::Detection &detection, 
     result.observed  = initialized_now || !result.matched.empty();
     result.predicted = model_->association().predicted;
     // 上游 converge 恒为 true；实际可用条件由瞄准点预热和待击板有效期决定。
-    result.ready  = !result.state.get_aimpoints().empty();
+    result.ready  = !result.state.get_aimpoints(stamp).empty();
     result.status = result.observed ? (result.ready ? "tracking" : "warming_up") : "predicting";
     // 未来投影只修改状态副本，直接复用当前相机参数。
     result.future = auto_buff::predict_rune_features(result.state, horizon_, camera_.camera_matrix(),

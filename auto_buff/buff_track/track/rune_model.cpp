@@ -7,7 +7,6 @@
 #include "rm_utils/clock.hpp"
 #include "rm_utils/algorithm/math_tools.hpp"
 #include <opencv2/core.hpp>
-#include "rm_utils/algorithm/conversion.hpp"
 #include "rm_utils/algorithm/hungarian.hpp"
 #include "rm_utils/algorithm/kalman.hpp"
 #include "rm_utils/algorithm/mahalanobis.hpp"
@@ -139,7 +138,7 @@ struct RuneModel::Impl
         return rm_utils::util::predict_covariance(covariance, jacobian, context.noise_process);
     }
 
-    // 观测雅可比：针孔像素投影 × 轴约定转换 × 世界到相机旋转 × 局部特征对状态的导数。
+    // 观测雅可比：针孔像素投影 × 世界到 OpenCV 相机旋转 × 局部特征对状态的导数。
     // 雅可比沿用上游针孔近似，实际像素投影仍通过公共投影函数应用畸变。
 
     auto make_observation_jacobian(int feature_id) const -> ObsJacobian
@@ -152,25 +151,17 @@ struct RuneModel::Impl
         const auto psi             = state[kPsi];
         const auto r_cam_from_odom = observable.T_camera2world.rotation().transpose().eval();
 
-        const auto &cam_pt   = observable.points_in_camera[feature_id];
-        const auto point_ocv = rm_utils::util::flu2opencv_position(cam_pt);
-        const auto depth     = point_ocv.z();
-        constexpr auto kMinZ = 0.1;
+        const auto &point_in_camera = observable.points_in_camera[feature_id];
+        const auto depth            = point_in_camera.z();
+        constexpr auto kMinZ        = 0.1;
         if (depth < kMinZ)
             return ObsJacobian::Zero();
 
         Eigen::Matrix<double, 2, 3> proj_jac;
         // clang-format off
         proj_jac <<
-            observable.camera_matrix.at<double>(0, 0) / depth,                        0, -observable.camera_matrix.at<double>(0, 0) * point_ocv.x() / (depth * depth),
-                                                  0, observable.camera_matrix.at<double>(1, 1) / depth, -observable.camera_matrix.at<double>(1, 1) * point_ocv.y() / (depth * depth);
-        // clang-format on
-
-        Eigen::Matrix3d cam_ros_jac;
-        // clang-format off
-        cam_ros_jac <<  0, -1,  0,
-                        0,  0, -1,
-                        1,  0,  0;
+            observable.camera_matrix.at<double>(0, 0) / depth,                        0, -observable.camera_matrix.at<double>(0, 0) * point_in_camera.x() / (depth * depth),
+                                                  0, observable.camera_matrix.at<double>(1, 1) / depth, -observable.camera_matrix.at<double>(1, 1) * point_in_camera.y() / (depth * depth);
         // clang-format on
 
         Eigen::Matrix<double, 3, 6> pos_jac;
@@ -179,36 +170,27 @@ struct RuneModel::Impl
         pos_jac(1, kY) = 1.0;
         pos_jac(2, kZ) = 1.0;
 
-        const auto r_face = Eigen::AngleAxisd{psi, Eigen::Vector3d::UnitZ()}.toRotationMatrix();
-
-        Eigen::Matrix3d d_r_face_d_psi;
-        // clang-format off
-        d_r_face_d_psi <<
-            -std::sin(psi), -std::cos(psi), 0,
-             std::cos(psi), -std::sin(psi), 0,
-                        0,              0, 0;
-        // clang-format on
+        const auto r_face = rune_face_to_world(psi);
 
         Eigen::Vector3d local_point = Eigen::Vector3d::Zero();
 
         if (feature_id == Observable::kFeatureIcon)
         {
-            local_point = Eigen::Vector3d(-auto_buff::kRuneIconProminentDistance, 0, 0);
+            local_point = RunePagePoints::kIcon;
         }
         else
         {
-            static constexpr std::array kBladeDeg = {0.0, 72.0, 144.0, 216.0, 288.0};
-            const auto alpha                      = theta + rm_utils::deg2rad(kBladeDeg[feature_id - 1]);
-            local_point                           = Eigen::Vector3d(0, -auto_buff::kRuneGlobalRadius * std::sin(alpha),
-                                                                    auto_buff::kRuneGlobalRadius * std::cos(alpha));
-            Eigen::Vector3d d_local_d_theta(0, -auto_buff::kRuneGlobalRadius * std::cos(alpha),
-                                            -auto_buff::kRuneGlobalRadius * std::sin(alpha));
+            const auto slot  = feature_id - 1;
+            const auto alpha = theta + slot * 2.0 * std::numbers::pi / 5.0;
+            local_point      = rune_board_point(slot, theta);
+            const Eigen::Vector3d d_local_d_theta(kRuneGlobalRadius * std::cos(alpha),
+                                                  kRuneGlobalRadius * std::sin(alpha), 0.0);
             pos_jac.col(kA) = r_face * d_local_d_theta;
         }
-        pos_jac.col(kPsi) = d_r_face_d_psi * local_point;
+        pos_jac.col(kPsi) = Eigen::Vector3d::UnitZ().cross(r_face * local_point);
 
         ObsJacobian J;
-        J.noalias() = proj_jac * cam_ros_jac * r_cam_from_odom * pos_jac;
+        J.noalias() = proj_jac * r_cam_from_odom * pos_jac;
         return J;
     }
 
@@ -256,22 +238,15 @@ struct RuneModel::Impl
 
     // 初始化：PnP 给出中心、符面偏航和相位；初始角速度置零，再用 R/种子中心校正。
 
-    auto init(std::span<const auto_buff::RuneIcon> icons, std::span<const auto_buff::RuneBullseye> bullseyes,
-              rm_utils::Timestamp timestamp) noexcept -> bool
+    auto init(const RunePose &pose, rm_utils::Timestamp timestamp) noexcept -> void
     {
-        // pose 只返回几何解；滤波状态和协方差仍由 track 初始化并持有。
-        const auto best_candidate = solve_rune_pose(config, observable.camera_matrix, observable.distort_coeffs,
-                                                    observable.T_camera2world, icons, bullseyes);
-        if (!best_candidate)
-            return false;
-
         context.posteriors_state       = StateVector::Zero();
-        context.posteriors_state[kX]   = best_candidate->center_in_world.x();
-        context.posteriors_state[kY]   = best_candidate->center_in_world.y();
-        context.posteriors_state[kZ]   = best_candidate->center_in_world.z();
+        context.posteriors_state[kX]   = pose.center_in_world.x();
+        context.posteriors_state[kY]   = pose.center_in_world.y();
+        context.posteriors_state[kZ]   = pose.center_in_world.z();
         context.posteriors_state[kW]   = 0.0;
-        context.posteriors_state[kA]   = best_candidate->rotation_angle;
-        context.posteriors_state[kPsi] = best_candidate->face_yaw_in_world;
+        context.posteriors_state[kA]   = pose.rotation_angle;
+        context.posteriors_state[kPsi] = pose.face_yaw_in_world;
 
         context.reset_covariance();
         init_timestamp     = timestamp;
@@ -283,8 +258,8 @@ struct RuneModel::Impl
 
         observable.update(context.posteriors_state);
 
-        update(Eigen::Vector2d{best_candidate->icon_pixel.x, best_candidate->icon_pixel.y}, 0);
-        update(Eigen::Vector2d{best_candidate->seed_pixel.x, best_candidate->seed_pixel.y}, 1);
+        update(Eigen::Vector2d{pose.icon_pixel.x, pose.icon_pixel.y}, 0);
+        update(Eigen::Vector2d{pose.seed_pixel.x, pose.seed_pixel.y}, 1);
 
         association.matched.clear();
         association.predicted.clear();
@@ -297,8 +272,6 @@ struct RuneModel::Impl
                 cv::Point2d{observable.points_in_image[feature_id].x(), observable.points_in_image[feature_id].y()},
             });
         }
-
-        return true;
     }
 
     // 正常帧先 predict，再 correct；即使没有观测也要推进时间、协方差和正弦相位。
@@ -328,7 +301,6 @@ struct RuneModel::Impl
                  std::span<const auto_buff::RuneBullseye> bullseyes) noexcept -> bool
     {
 
-        observable.update(context.posteriors_state);
         for (auto &&[inactive, timeout] : std::views::zip(blade_inactive, blade_inactive_timeout))
         {
             if (current_stamp >= timeout)
@@ -425,9 +397,10 @@ struct RuneModel::Impl
                 continue;
 
             // 前一个观测可能已经改变状态与协方差，此处按最新结果检查创新的数值有效性。
-            auto innovation = observations[i].pixel - observable.points_in_image[j];
-            auto d2         = rm_utils::util::mahalanobis_distance(
-                innovation, pred_infos[j].H * context.posteriors_covariance * pred_infos[j].H.transpose() + R);
+            auto innovation      = observations[i].pixel - observable.points_in_image[j];
+            const auto current_h = make_observation_jacobian(j);
+            auto d2              = rm_utils::util::mahalanobis_distance(
+                innovation, current_h * context.posteriors_covariance * current_h.transpose() + R);
             if (!d2)
                 continue;
 
@@ -448,12 +421,6 @@ struct RuneModel::Impl
                 }
             }
             association.matched.push_back({j, cv::Point2d{observations[i].pixel.x(), observations[i].pixel.y()}});
-
-            // 刷新雅可比供下一个已分配观测使用；S 只在初始代价矩阵中读取，无需重复计算。
-            for (int jj = 0; jj < M; ++jj)
-            {
-                pred_infos[jj].H = make_observation_jacobian(jj);
-            }
         }
 
         const auto elapsed = std::chrono::duration<double>(current_stamp - init_timestamp).count();
@@ -528,10 +495,9 @@ auto RuneModel::update_transform(const Eigen::Isometry3d &t) noexcept -> void
     pimpl->update_transform(t);
 }
 
-auto RuneModel::init(std::span<const auto_buff::RuneIcon> icons, std::span<const auto_buff::RuneBullseye> bullseyes,
-                     rm_utils::Timestamp timestamp) noexcept -> bool
+auto RuneModel::init(const RunePose &pose, rm_utils::Timestamp timestamp) noexcept -> void
 {
-    return pimpl->init(icons, bullseyes, timestamp);
+    pimpl->init(pose, timestamp);
 }
 
 auto RuneModel::predict(double dt, rm_utils::Timestamp now) noexcept -> void

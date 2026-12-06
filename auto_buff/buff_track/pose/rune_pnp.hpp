@@ -20,7 +20,7 @@ struct SingleRunePnpSolution
      */
     static auto image_points(const RuneBullseye &board, cv::Point2d icon) -> std::optional<std::array<cv::Point2f, 5>>;
 
-    // 结果使用内部 FLU 相机系：位置单位米，四元数将符面旋转到该相机系。
+    // 结果使用 OpenCV 相机系：X 向右、Y 向下、Z 向前，位置单位米。
     struct Result
     {
         Eigen::Vector3d xyz_in_camera;

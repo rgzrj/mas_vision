@@ -9,16 +9,16 @@
 #include <stdexcept>
 
 #include "mas_log.hpp"
+
 #include <yaml-cpp/yaml.h>
 
 // 1.初始化exposure_time_，gain_
-hardware::HikCamera::HikCamera(const std::string &config_path)
-         : handle(nullptr), isConnected(false), exposure_time_(10000.0f), gain_(0.0f)
+hardware::HikCamera::HikCamera(const YAML::Node &config)
+    : handle(nullptr), isConnected(false), exposure_time_(10000.0f), gain_(0.0f)
 {
     try
     {
         // 加载YAML文件
-        YAML::Node config = YAML::LoadFile(config_path);
 
         if (!config["camera"])
         {
@@ -49,7 +49,7 @@ hardware::HikCamera::HikCamera(const std::string &config_path)
 
         if (!std::isfinite(exposure_time_) || exposure_time_ <= 0 || !std::isfinite(gain_) || gain_ < 0)
             throw std::runtime_error("Invalid Hikcamera exposure or gain");
-        MAS_LOG_INFO("Config loaded successfully from: {}", config_path.c_str());
+        MAS_LOG_INFO("Hikcamera configuration loaded");
         return;
     }
     catch (const YAML::Exception &e)
@@ -69,7 +69,7 @@ hardware::HikCamera::~HikCamera()
     // 先停止内部线程，再拆句柄，避免线程在对象析构过程中继续访问 handle
     stopThreads();
 
-    closeCamera();
+    closeDevice();
 
     // 仅初始化后才需要 finalize
     if (sdk_initialized_)
@@ -83,11 +83,24 @@ hardware::HikCamera::~HikCamera()
     }
 }
 
-bool hardware::HikCamera::openCamera() {
-    return openCameraImpl(true);
+bool hardware::HikCamera::open()
+{
+    if (running_.load()) return connected();
+    openDevice();
+    try
+    {
+        startThreads();
+    }
+    catch (...)
+    {
+        stopThreads();
+        closeDevice();
+        throw;
+    }
+    return connected();
 }
 
-bool hardware::HikCamera::openCameraImpl(bool start_threads)
+bool hardware::HikCamera::openDevice()
 {
     std::unique_lock<std::timed_mutex> lock(camera_mutex_, std::chrono::milliseconds(kCameraLockTimeoutMs));
 
@@ -122,13 +135,13 @@ bool hardware::HikCamera::openCameraImpl(bool start_threads)
     }
 
     // 每次打开都重新推导实际曝光值，避免沿用上一次连接（可能是另一台相机）的残留值
-    exposure_actual_us_            = 0.0f;
+    exposure_actual_us_ = 0.0f;
     // 设置曝光(初始化)，防止goto报错
     MVCC_FLOATVALUE stExposureTime = {0};
     // 设置gain
-    MVCC_FLOATVALUE stGain         = {0};
+    MVCC_FLOATVALUE stGain = {0};
     // 用于读取实际曝光时间
-    MVCC_FLOATVALUE stExpActual    = {0};
+    MVCC_FLOATVALUE stExpActual = {0};
 
     MV_CC_DEVICE_INFO *pDeviceInfo = NULL;
 
@@ -198,7 +211,9 @@ bool hardware::HikCamera::openCameraImpl(bool start_threads)
     nRet = MV_CC_RegisterExceptionCallBack(handle, &HikCamera::ExceptionCallBack, this);
     if (MV_OK != nRet)
     {
-        MAS_LOG_WARN("RegisterExceptionCallBack failed! nRet 0x{0:x}; falling back to heartbeat-only disconnect detection", nRet);
+        MAS_LOG_WARN(
+            "RegisterExceptionCallBack failed! nRet 0x{0:x}; falling back to heartbeat-only disconnect detection",
+            nRet);
     }
 
     // Exposure time
@@ -208,11 +223,10 @@ bool hardware::HikCamera::openCameraImpl(bool start_threads)
         MAS_LOG_WARN("Get ExposureTime failed! nRet 0x{0:x}; use camera default", nRet);
         exposure_actual_us_ = exposure_time_;
     }
-    else if (exposure_time_ < stExposureTime.fMin ||
-             exposure_time_ > stExposureTime.fMax)
+    else if (exposure_time_ < stExposureTime.fMin || exposure_time_ > stExposureTime.fMax)
     {
-        MAS_LOG_WARN("ExposureTime {} is outside [{}, {}]; use camera default",
-                        exposure_time_, stExposureTime.fMin, stExposureTime.fMax);
+        MAS_LOG_WARN("ExposureTime {} is outside [{}, {}]; use camera default", exposure_time_, stExposureTime.fMin,
+                     stExposureTime.fMax);
         exposure_actual_us_ = stExposureTime.fCurValue;
     }
     else
@@ -229,7 +243,7 @@ bool hardware::HikCamera::openCameraImpl(bool start_threads)
         }
 
         nRet = MV_CC_GetFloatValue(handle, "ExposureTime", &stExpActual);
-        if (nRet == MV_OK) 
+        if (nRet == MV_OK)
         {
             exposure_actual_us_ = stExpActual.fCurValue;
         }
@@ -244,11 +258,10 @@ bool hardware::HikCamera::openCameraImpl(bool start_threads)
     if (nRet != MV_OK)
     {
         MAS_LOG_WARN("Get Gain failed! nRet 0x{0:x}; use camera default", nRet);
-    }   
+    }
     else if (gain_ < stGain.fMin || gain_ > stGain.fMax)
     {
-        MAS_LOG_WARN("Gain {} is outside [{}, {}]; use camera default",
-                        gain_, stGain.fMin, stGain.fMax);
+        MAS_LOG_WARN("Gain {} is outside [{}, {}]; use camera default", gain_, stGain.fMin, stGain.fMax);
     }
     else
     {
@@ -292,9 +305,9 @@ bool hardware::HikCamera::openCameraImpl(bool start_threads)
     isConnected = true;
 
     {
-        auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                          std::chrono::steady_clock::now().time_since_epoch())
-                          .count();
+        auto now_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                .count();
 
         // 心跳清零
         last_frame_tick_ms_.store(now_ms, std::memory_order_relaxed);
@@ -305,46 +318,48 @@ bool hardware::HikCamera::openCameraImpl(bool start_threads)
     stats_reset_pending_.store(true, std::memory_order_relaxed);
     first_frame_pending_.store(true, std::memory_order_relaxed);
 
-    // 启动内部采集/守护线程；若已在运行则为 no-op
-    if (start_threads) startThreads();
     return true;
 
-    clean_device:
-        MV_CC_CloseDevice(handle);
-    clean_handle:
-        MV_CC_DestroyHandle(handle);
-    clean_init: 
-        handle = NULL;
-        isConnected = false;
+clean_device:
+    MV_CC_CloseDevice(handle);
+clean_handle:
+    MV_CC_DestroyHandle(handle);
+clean_init:
+    handle      = NULL;
+    isConnected = false;
 
-    if (start_threads) startThreads();
     return false;
 }
 
-void hardware::HikCamera::closeCamera()
+void hardware::HikCamera::close()
 {
-    std::unique_lock<std::timed_mutex> lock(camera_mutex_, 
-                                            std::chrono::milliseconds(kCameraLockTimeoutMs));
+    stopThreads();
+    closeDevice();
+}
+
+void hardware::HikCamera::closeDevice()
+{
+    std::unique_lock<std::timed_mutex> lock(camera_mutex_, std::chrono::milliseconds(kCameraLockTimeoutMs));
 
     if (!lock.owns_lock())
     {
         MAS_LOG_ERROR("closeCamera: could not acquire camera_mutex_ within {} ms "
-                     "(capture thread likely stuck in a blocking SDK call); skipping close this round",
-                     kCameraLockTimeoutMs);
+                      "(capture thread likely stuck in a blocking SDK call); skipping close this round",
+                      kCameraLockTimeoutMs);
         return;
     }
 
     {
         std::lock_guard<std::mutex> queue_lock(queue_mutex_);
-        std::queue<CameraFrame> empty;
+        std::queue<CameraFrame>     empty;
         frame_queue_.swap(empty);
     }
     if (handle != NULL)
     {
 
         auto t_close_start = std::chrono::steady_clock::now();
-        int nRetStop       = MV_CC_StopGrabbing(handle);
-        int nRetClose      = MV_CC_CloseDevice(handle);
+        int  nRetStop      = MV_CC_StopGrabbing(handle);
+        int  nRetClose     = MV_CC_CloseDevice(handle);
 
         if (nRetStop != MV_OK)
         {
@@ -359,9 +374,9 @@ void hardware::HikCamera::closeCamera()
         MV_CC_DestroyHandle(handle);
         handle = NULL;
 
-        auto close_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                std::chrono::steady_clock::now() - t_close_start)
-                                .count();
+        auto close_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t_close_start)
+                .count();
         MAS_LOG_INFO("closeCamera: teardown took {} ms", close_ms);
     }
 }
@@ -383,13 +398,13 @@ void hardware::HikCamera::stopThreads()
     {
         return; // 未在运行
     }
-    queue_cv_.notify_all();                 // 唤醒可能阻塞在 getImage() 里的消费者
+    queue_cv_.notify_all(); // 唤醒可能阻塞在 read() 里的消费者
 
-    if (capture_thread_.joinable())         // 等待采集线程退出
+    if (capture_thread_.joinable()) // 等待采集线程退出
     {
         capture_thread_.join();
     }
-    if (daemon_thread_.joinable())          // 等待守护线程退出
+    if (daemon_thread_.joinable()) // 等待守护线程退出
     {
         daemon_thread_.join();
     }
@@ -443,12 +458,15 @@ bool hardware::HikCamera::PrintDeviceInfo(MV_CC_DEVICE_INFO *pstMVDevInfo)
 
         // ch:打印当前相机ip和用户自定义名字
         MAS_LOG_INFO("CurrentIp: {}.{}.{}.{}", nIp1, nIp2, nIp3, nIp4);
-        MAS_LOG_INFO("UserDefinedName: {}", reinterpret_cast<const char *>(pstMVDevInfo->SpecialInfo.stGigEInfo.chUserDefinedName));
+        MAS_LOG_INFO("UserDefinedName: {}",
+                     reinterpret_cast<const char *>(pstMVDevInfo->SpecialInfo.stGigEInfo.chUserDefinedName));
     }
     else if (pstMVDevInfo->nTLayerType == MV_USB_DEVICE)
     {
-        MAS_LOG_INFO("UserDefinedName: {}", reinterpret_cast<const char *>(pstMVDevInfo->SpecialInfo.stUsb3VInfo.chUserDefinedName));
-        MAS_LOG_INFO("Serial Number: {}", reinterpret_cast<const char *>(pstMVDevInfo->SpecialInfo.stUsb3VInfo.chSerialNumber));
+        MAS_LOG_INFO("UserDefinedName: {}",
+                     reinterpret_cast<const char *>(pstMVDevInfo->SpecialInfo.stUsb3VInfo.chUserDefinedName));
+        MAS_LOG_INFO("Serial Number: {}",
+                     reinterpret_cast<const char *>(pstMVDevInfo->SpecialInfo.stUsb3VInfo.chSerialNumber));
         MAS_LOG_INFO("Device Number: {}", pstMVDevInfo->SpecialInfo.stUsb3VInfo.nDeviceNumber);
     }
     else

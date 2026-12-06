@@ -60,12 +60,11 @@ std::optional<BuffDetector::Detection> YoloDetector::collect_impl()
     timing.yolo_ms = timing.preprocess_ms + timing.request_ms + timing.decode_ms;
 
     // 使用提交时的原图和颜色完成观测转换与精修。
-    auto result      = make_pose_detection(objects, frame->image, frame->color, refine_, frame->profiling);
-    result.raw_poses = std::move(objects);
-    result.image     = frame->image;
-    result.seconds   = frame->seconds;
-    result.mode      = frame->mode;
-    result.color     = frame->color;
+    auto result    = make_pose_detection(objects, frame->image, refine_, timing, frame->profiling);
+    result.image   = frame->image;
+    result.seconds = frame->seconds;
+    result.mode    = frame->mode;
+    result.color   = frame->color;
 
     inference_->pop();
     return result;

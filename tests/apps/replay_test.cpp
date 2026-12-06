@@ -121,7 +121,8 @@ void check_pipeline(const fs::path &root)
                              "handeye_calibration:\n  R_camera2gimbal: [0,0,1,-1,0,0,0,-1,0]\n"
                              "  t_camera2gimbal: [0.1,0.02,0.03]\n  R_gimbal2imubody: [0,1,0,-1,0,0,0,0,1]\n";
     const auto config = root / "pipeline_buff.yaml";
-    std::ofstream(config) << "auto_buff: {detect: {backend: traditional, common: {color: red}}, track: {}, shoot: {}}\n";
+    std::ofstream(config)
+        << "auto_buff: {detect: {backend: traditional, common: {color: red}}, track: {}, shoot: {}}\n";
     app::BuffModules modules(config);
     auto replacement = std::make_unique<FrameDetector>();
     auto &detector   = *replacement;
@@ -152,19 +153,16 @@ void check_pipeline(const fs::path &root)
     ring.features_valid = false;
     detector.observation.boards.push_back(ring);
     LightArm lamp;
-    lamp.color      = auto_buff::EnemyColor::RED;
-    lamp.pose.state = 2;
+    lamp.color = auto_buff::EnemyColor::RED;
     detector.observation.light_arms.push_back(lamp);
-    detector.observation.raw_poses.push_back(lamp.pose);
     frame.mode     = RuneMode::big;
     const auto big = tests::detect(detector, frame.image, 1, frame.mode);
-    require(big.mode == RuneMode::big && big.boards.size() == 1 && big.light_arms.size() == 1 &&
-                big.raw_poses.size() == 1,
+    require(big.mode == RuneMode::big && big.boards.size() == 1 && big.light_arms.size() == 1,
             "Paired big mode did not reach the common observation adapter");
     frame.mode       = RuneMode::small;
     const auto small = tests::detect(detector, frame.image, 1, frame.mode);
-    require(small.boards.size() == 2 && small.light_arms.empty() && small.raw_poses.size() == 1,
-            "Paired small mode lost a pending/ring or erased raw model diagnostics");
+    require(small.boards.size() == 2 && small.light_arms.empty(),
+            "Paired small mode lost a pending/ring or retained a big-rune-only observation");
     frame.mode  = RuneMode::unknown;
     frame.color = "blue";
     detector.BuffDetector_Set_Color(auto_buff::EnemyColor::BLUE);
@@ -173,18 +171,25 @@ void check_pipeline(const fs::path &root)
 
     struct WaitingDetector : FrameDetector
     {
-        std::optional<Detection> collect_impl() override { return std::nullopt; }
+        std::optional<Detection> collect_impl() override
+        {
+            return std::nullopt;
+        }
     };
-    modules.detector = std::make_unique<WaitingDetector>();
-    g_shutdown = true;
+    modules.detector       = std::make_unique<WaitingDetector>();
+    g_shutdown             = true;
     const auto interrupted = app::process_buff_frame(modules, frame);
-    g_shutdown = false;
+    g_shutdown             = false;
     require(!interrupted.initialized && interrupted.status == "interrupted",
             "Replay ignored shutdown while waiting for a detection");
 }
 
 void check_mode_color_policy()
 {
+    require(app::normalize_replay_color("BlUe") == "blue" && app::normalize_replay_color("RED") == "red",
+            "Replay color normalization differs from live routing");
+    must_fail([] { app::normalize_replay_color("green"); }, "Invalid replay color was accepted");
+
     for (const std::string initial : {"red", "blue"})
         for (int mode : {0, 1, 2, 3, 4, 5, 5, 4, 2, 3, 2, 0, 2, 1, 2})
         {
@@ -223,9 +228,9 @@ void check_mode_colors(const fs::path &root)
     for (const std::string initial : {"red", "blue"})
     {
         YAML::Node buff;
-        buff["auto_buff"]["detect"]["backend"] = "traditional";
-        buff["auto_buff"]["detect"]["common"]["color"]   = initial;
-        buff["auto_buff"]["shoot"]["debug"]    = false;
+        buff["auto_buff"]["detect"]["backend"]         = "traditional";
+        buff["auto_buff"]["detect"]["common"]["color"] = initial;
+        buff["auto_buff"]["shoot"]["debug"]            = false;
         std::ofstream(root / "mode_buff.yaml") << buff;
         const app::BuffModules modules(root / "mode_buff.yaml");
         require(bool(modules.detector), "Complete pipeline was not created without enabled switches");
@@ -379,13 +384,14 @@ int main()
         fs::create_directory(root / "snapshot");
         app::save_recording_snapshot(root / "buff.yaml", parameters, root / "snapshot", true);
         // 两个入口共用的快照必须可独立搬移，且不能改写调用者的原配置。
-        require(parameters["auto_buff"]["detect"]["common"]["color"].as<std::string>() == "red" && !parameters["input"] &&
-                    fs::exists(root / "snapshot/hikcamera.yaml") && fs::exists(root / "snapshot/serial_config.yaml"),
+        require(parameters["auto_buff"]["detect"]["common"]["color"].as<std::string>() == "red" &&
+                    !parameters["input"] && fs::exists(root / "snapshot/hikcamera.yaml") &&
+                    fs::exists(root / "snapshot/serial_config.yaml"),
                 "Snapshot mutated source parameters");
         std::ofstream(root / "weights.onnx") << "model snapshot fixture";
-        auto yolo                              = YAML::Clone(parameters);
-        yolo["auto_buff"]["detect"]["backend"] = "yolo";
-        yolo["auto_buff"]["detect"]["yolo"]["model"]   = "weights.onnx";
+        auto yolo                                    = YAML::Clone(parameters);
+        yolo["auto_buff"]["detect"]["backend"]       = "yolo";
+        yolo["auto_buff"]["detect"]["yolo"]["model"] = "weights.onnx";
         for (bool copy_model : {false, true})
         {
             const auto output = root / (copy_model ? "copied_model" : "external_model");
@@ -400,7 +406,7 @@ int main()
         std::ofstream(root / "weights.xml") << "IR graph snapshot fixture";
         std::ofstream(root / "weights.bin") << "IR weights snapshot fixture";
         yolo["auto_buff"]["detect"]["yolo"]["model"] = "weights.xml";
-        const auto ir_output                 = root / "copied_ir";
+        const auto ir_output                         = root / "copied_ir";
         fs::create_directory(ir_output);
         app::save_recording_snapshot(root / "buff.yaml", yolo, ir_output, true);
         require(contents(ir_output / "model.xml") == contents(root / "weights.xml") &&
@@ -408,7 +414,7 @@ int main()
                 "Snapshot must preserve both OpenVINO IR files");
         std::ofstream(root / "weights.engine") << "TensorRT engine snapshot fixture";
         yolo["auto_buff"]["detect"]["yolo"]["model"] = "weights.engine";
-        const auto engine_output = root / "copied_engine";
+        const auto engine_output                     = root / "copied_engine";
         app::save_recording_snapshot(root / "buff.yaml", yolo, engine_output, true);
         const auto engine_config = YAML::LoadFile((engine_output / "auto_buff.yaml").string());
         require(engine_config["auto_buff"]["detect"]["yolo"]["model"].as<std::string>() == "model.engine" &&
@@ -447,14 +453,14 @@ int main()
             const auto path      = root / "replay.yaml";
             std::ofstream(path) << config;
             require(app::run_replay(path) == 0, "Replay entry failed");
-            const auto output  = replay_output(root / ("out_" + std::to_string(speed)));
+            const auto output = replay_output(root / ("out_" + std::to_string(speed)));
             // 初始化摘要必须先于最终统计写入本次会话，不能停留在默认终端 logger。
             third_party::MasLog::shutdown();
             std::string logs;
             for (const auto &file : fs::directory_iterator(output))
                 if (file.path().filename().string().starts_with("app_") && file.path().extension() == ".log")
                     logs += contents(file.path());
-            const auto loaded = logs.find("Buff detector: backend=traditional");
+            const auto loaded   = logs.find("Buff detector: backend=traditional");
             const auto finished = logs.find("Replay finished:");
             require(loaded != std::string::npos && finished != std::string::npos && loaded < finished,
                     "Replay initialization or final statistics missing from session log");

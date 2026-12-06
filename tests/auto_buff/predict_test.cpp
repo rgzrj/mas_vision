@@ -141,10 +141,12 @@ int main() {
                 "Future integration changed the source or lost accuracy");
         cv::Mat intrinsic(3, 3, CV_64F, const_cast<double *>(tests::intrinsics.data()));
         cv::Mat distortion = cv::Mat::zeros(1, 5, CV_64F);
-        require(auto_buff::predict_rune_features(state, .1, intrinsic, distortion, Eigen::Isometry3d::Identity()).size() == 5,
+        Eigen::Isometry3d camera_to_world = Eigen::Isometry3d::Identity();
+        camera_to_world.linear() << 0, 0, 1, -1, 0, 0, 0, -1, 0;
+        require(auto_buff::predict_rune_features(state, .1, intrinsic, distortion, camera_to_world).size() == 5,
                 "Predictor did not project all five board slots");
         state.x = std::numeric_limits<double>::quiet_NaN();
-        require(auto_buff::predict_rune_features(state, .1, intrinsic, distortion, Eigen::Isometry3d::Identity()).empty(),
+        require(auto_buff::predict_rune_features(state, .1, intrinsic, distortion, camera_to_world).empty(),
                 "Predictor emitted non-finite image coordinates");
         std::cout << "constant_speed=" << linear.prediction_speed << " sine_v=" << sine.sine_v
                   << " a=" << sine.sine_a << " omega=" << sine.sine_omega

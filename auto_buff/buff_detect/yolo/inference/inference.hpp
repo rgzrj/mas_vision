@@ -50,9 +50,6 @@ public:
 private:
     using Clock = std::chrono::steady_clock;
 
-    static constexpr int kInputWidth  = 640;
-    static constexpr int kInputHeight = 480;
-
     // 由构建时选中的后端实现；厂商资源不进入公共头文件。
     struct Runtime;
     float *input(std::size_t index);
@@ -72,6 +69,11 @@ private:
 
     bool tracy_debug_   = false;
     bool reuse_buffers_ = false;
+
+    int input_width_          = 0;
+    int input_height_         = 0;
+    std::size_t input_count_  = 0;
+    std::size_t output_count_ = 0;
 
     cv::Mat input_, floating_;
 };

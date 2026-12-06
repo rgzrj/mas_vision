@@ -8,7 +8,7 @@
 #include <opencv2/opencv.hpp>
 #include <yaml-cpp/yaml.h>
 
-#include "hardware/hikcamera/hikcamera.hpp"
+#include "hardware/camera/camera.hpp"
 #include "rm_utils/display/display.hpp"
 #include "mas_log.hpp"
 
@@ -43,47 +43,42 @@ int calibrate_camera_main()
     MAS_LOG_INFO("Camera Calibration Start");
 
     // 读取配置
-    YAML::Node config         = YAML::LoadFile(CONFIG_PATH);
-    int pattern_cols          = config["calibration"]["pattern_cols"].as<int>();
-    int pattern_rows          = config["calibration"]["pattern_rows"].as<int>();
-    double center_distance_mm = config["calibration"]["center_distance_mm"].as<double>();
-    cv::Size pattern_size(pattern_cols, pattern_rows);
+    YAML::Node config             = YAML::LoadFile(CONFIG_PATH);
+    int        pattern_cols       = config["calibration"]["pattern_cols"].as<int>();
+    int        pattern_rows       = config["calibration"]["pattern_rows"].as<int>();
+    double     center_distance_mm = config["calibration"]["center_distance_mm"].as<double>();
+    cv::Size   pattern_size(pattern_cols, pattern_rows);
 
     // 初始化相机和显示
-    hardware::HikCamera camera(CONFIG_PATH);
-    if (!camera.openCamera())
-        throw std::runtime_error("Cannot open camera for calibration");
+    auto camera = hardware::Camera::create(CONFIG_PATH);
+    if (!camera->open()) throw std::runtime_error("Cannot open camera for calibration");
 
-    auto &display       = rm_utils::Display::getInstance();
+    auto &display = rm_utils::Display::getInstance();
     display.start("sdl", CONFIG_PATH);
 
     CalibrationState calib_state;
-    const auto on_key = [&](int key)
+    const auto       on_key = [&](int key)
     {
-        if (key == 's')
-            calib_state.save_requested = true;
-        if (key == 'q' || key == 27)
-            calib_state.quit_requested = true;
+        if (key == 's') calib_state.save_requested = true;
+        if (key == 'q' || key == 27) calib_state.quit_requested = true;
     };
 
     // 标定数据存储
-    cv::Size img_size;
+    cv::Size                              img_size;
     std::vector<std::vector<cv::Point3f>> obj_points;
     std::vector<std::vector<cv::Point2f>> img_points;
 
-    int saved_images     = 0;
-    const int min_images = 10;
+    int       saved_images = 0;
+    const int min_images   = 10;
 
     while (!g_shutdown.load())
     {
         // 处理窗口事件，再获取本帧图像。
         display.poll(nullptr, on_key);
-        if (g_shutdown || calib_state.quit_requested)
-            break;
+        if (g_shutdown || calib_state.quit_requested) break;
 
-        auto frame = camera.getImage();
-        if (frame.frame.empty())
-            continue;
+        auto frame = camera->read(std::chrono::milliseconds(100));
+        if (frame.frame.empty()) continue;
 
         cv::Mat img = frame.frame.clone();
         img_size    = img.size();
@@ -131,13 +126,14 @@ int calibrate_camera_main()
         texts.push_back({"'s':save, q/ESC:finish", 20, 120, 24, {0, 255, 0, 255}, 1, true});
 
         // 发送到显示
-        display.set_time(std::chrono::duration<double>(frame.timestamp.time_since_epoch()).count());
-        display.display_add("Camera Calibration", img, texts, {}, {}, 720, 540);
-        display.end_frame();
+        {
+            const auto display_frame = display.begin_frame(frame.timestamp);
+            display.display_add("Camera Calibration", img, texts, {}, {}, 720, 540);
+        }
         display.poll(nullptr, on_key);
     }
 
-    camera.closeCamera();
+    camera->close();
     display.shutdown();
     g_shutdown = true;
 
@@ -151,9 +147,9 @@ int calibrate_camera_main()
     // 执行相机标定
     MAS_LOG_INFO("Starting camera calibration with {} images", saved_images);
 
-    cv::Mat camera_matrix, distort_coeffs;
+    cv::Mat              camera_matrix, distort_coeffs;
     std::vector<cv::Mat> rvecs, tvecs;
-    auto criteria = cv::TermCriteria(cv::TermCriteria::COUNT + cv::TermCriteria::EPS, 100, DBL_EPSILON);
+    auto                 criteria = cv::TermCriteria(cv::TermCriteria::COUNT + cv::TermCriteria::EPS, 100, DBL_EPSILON);
     cv::calibrateCamera(obj_points, img_points, img_size, camera_matrix, distort_coeffs, rvecs, tvecs, cv::CALIB_FIX_K3,
                         criteria);
 
@@ -191,8 +187,7 @@ int calibrate_camera_main()
     std::ofstream fout(CONFIG_PATH);
     fout << config_out;
     fout.close();
-    if (!fout)
-        throw std::runtime_error("Cannot save camera calibration");
+    if (!fout) throw std::runtime_error("Cannot save camera calibration");
 
     MAS_LOG_INFO("Saved calibration result to {}", CONFIG_PATH);
 

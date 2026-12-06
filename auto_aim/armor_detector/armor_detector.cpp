@@ -129,8 +129,12 @@ std::vector<Armor> ArmorDetector::ArmorDetect(const cv::Mat &bgr_img) noexcept
     // 查找装甲板
     armors_ = findArmors(lights_, bgr_img);
 
-    detect_debug_.draw(bgr_img, armors_, lights_);
     return armors_;
+}
+
+void ArmorDetector::draw(const cv::Mat &image)
+{
+    detect_debug_.draw(image, armors_, lights_);
 }
 
 std::vector<LightBar> ArmorDetector::findLights(const cv::Mat &bin_img, const cv::Mat &src_img) noexcept

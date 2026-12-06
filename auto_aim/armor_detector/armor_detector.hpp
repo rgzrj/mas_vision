@@ -15,23 +15,34 @@ namespace auto_aim
 {
 class ArmorDetector
 {
-  public:
-      ArmorDetector(const std::string &config_path = "config/auto_aim.yaml");
-      /**
-       * @brief 识别装甲板
-       * @param bgr_img 输入图像
-       * @return 识别到的装甲板
-       */
-      std::vector<Armor> ArmorDetect(const cv::Mat &bgr_img) noexcept;
+public:
+    ArmorDetector(const std::string &config_path = "config/auto_aim.yaml");
 
-      void ArmorDetector_Set_Color(EnemyColor color)
-      {
-          detect_color_ = color;
-      }
+    /**
+     * @brief 识别装甲板
+     * @param bgr_img 输入图像
+     * @return 识别到的装甲板
+     */
+    std::vector<Armor> ArmorDetect(const cv::Mat &bgr_img) noexcept;
 
-      void disable_debug() noexcept { detect_debug_.set_enabled(false); } 
+    /**
+     * @brief 绘制最近一次 ArmorDetect 的结果，不执行检测计算。
+     * @param image 与最近一次检测对应的原图。
+     * @note 须在下一次检测前、同一线程中调用；调用方负责显示帧边界。
+     */
+    void draw(const cv::Mat &image);
 
-  private:
+    void ArmorDetector_Set_Color(EnemyColor color)
+    {
+        detect_color_ = color;
+    }
+
+    void disable_debug() noexcept
+    {
+        detect_debug_.set_enabled(false);
+    }
+
+private:
     /**
      * @brief 寻找灯条
      * @param bin_img 二值化图像
@@ -67,7 +78,7 @@ class ArmorDetector
     bool containLight(const int i, const int j, const std::vector<LightBar> &lights) noexcept;
 
     std::vector<LightBar> lights_;
-    std::vector<Armor>    armors_;
+    std::vector<Armor> armors_;
 
     // 缓存图像，避免重复申请内存
     cv::Mat gray_;
@@ -78,17 +89,17 @@ class ArmorDetector
     // yaml参数
     int binary_thres_;
 
-    EnemyColor detect_color_  = EnemyColor::RED;
+    EnemyColor detect_color_ = EnemyColor::RED;
 
-    double     min_lightbar_ratio_;
-    double     max_lightbar_ratio_;
-    double     min_lightbar_length_;
-    double     max_angle_error_;
-    double     max_lightbar_area_;
-    double     min_armor_ratio_;
-    double     max_armor_ratio_;
-    double     max_side_ratio_;
-    double     max_rectangular_error_;
+    double min_lightbar_ratio_;
+    double max_lightbar_ratio_;
+    double min_lightbar_length_;
+    double max_angle_error_;
+    double max_lightbar_area_;
+    double min_armor_ratio_;
+    double max_armor_ratio_;
+    double max_side_ratio_;
+    double max_rectangular_error_;
 
     // 数字识别器
     std::unique_ptr<NumberClassifier> classifier;

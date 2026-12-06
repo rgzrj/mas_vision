@@ -12,7 +12,7 @@ using auto_aim::ArmorTrack;
 struct ArmorResult
 {
     std::vector<auto_aim::Armor> armors;
-    SendPacket aimed{};
+    auto_aim::AimResult aimed{};
     std::string status;
     bool target_ready = false;
 };

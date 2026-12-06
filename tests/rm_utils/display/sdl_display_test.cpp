@@ -7,6 +7,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <array>
 #include <iostream>
+#include <stdexcept>
 
 namespace
 {
@@ -63,17 +64,18 @@ int main(int argc, char **argv)
         cv::Mat detect(240, 320, CV_8UC3, cv::Scalar(10, 20, 30));
         cv::Mat track(240, 320, CV_8UC3, cv::Scalar(40, 50, 60));
         cv::Mat shoot(240, 320, CV_8UC3, cv::Scalar(70, 80, 90));
-        display.set_time(0);
-        require(display.image_due(), "First SDL frame was not selected before preparing overlays");
-        display.points2d("detect/image/raw_pose", {{100, 100}}, {"raw P0"});
-        display.display_add("shoot", shoot, {}, {}, {}, 320);
-        display.display_add("track", track, {}, {}, {}, 320);
-        display.display_add("detect", detect,
-                            {{"Process FPS: 80", 10, 10, 16, {255, 255, 0, 255}, 1, true}},
-                            {}, {{20, 150, 200, 150, 1, {0, 255, 0, 255}}}, 320);
-        require(detect.u->refcount > 1 && track.u->refcount > 1 && shoot.u->refcount > 1,
-                "SDL still builds pixel panels on the algorithm thread instead of retaining image references");
-        display.end_frame();
+        {
+            const auto display_frame = display.begin_frame(0);
+            require(display.image_due(), "First SDL frame was not selected before preparing overlays");
+            display.points2d("detect/image/raw_pose", {{100, 100}}, {"raw P0"});
+            display.display_add("shoot", shoot, {}, {}, {}, 320);
+            display.display_add("track", track, {}, {}, {}, 320);
+            display.display_add("detect", detect,
+                                {{"Process FPS: 80", 10, 10, 16, {255, 255, 0, 255}, 1, true}}, {},
+                                {{20, 150, 200, 150, 1, {0, 255, 0, 255}}}, 320);
+            require(detect.u->refcount > 1 && track.u->refcount > 1 && shoot.u->refcount > 1,
+                    "SDL still builds pixel panels on the algorithm thread instead of retaining image references");
+        }
         display.poll();
         auto *dw = window("detect"), *tw = window("track"), *sw = window("shoot");
         require(dw && tw && sw && dw != tw && tw != sw && dw != sw && visible_windows() == 3,
@@ -92,16 +94,31 @@ int main(int argc, char **argv)
                 "SDL modified the original image");
         cv::imwrite(tool::utf8(output / "detect_window.png"), first);
 
+        // 异常展开只丢弃暂存帧；即使下一帧复用相同时间戳，也不能带入残缺图元。
+        try
+        {
+            const auto display_frame = display.begin_frame(.04);
+            display.display_add("detect", cv::Mat(detect.size(), detect.type(), cv::Scalar(0, 0, 255)), {}, {}, {}, 320);
+            throw std::runtime_error("abort display frame");
+        }
+        catch (const std::runtime_error &)
+        {
+        }
+        display.poll();
+        require(capture(dw).at<cv::Vec3b>(200, 20) == cv::Vec3b(10, 20, 30),
+                "An exceptional display frame was published");
+
         // 同一底图共享上传结果；ROI有独立步长，同地址不同尺寸不能误用同一转换结果。
         cv::Mat backing(480, 640, CV_8UC3, cv::Scalar(11, 22, 33));
         auto small = backing(cv::Rect(0, 0, 320, 240));
         small.setTo(cv::Scalar(41, 52, 63));
         require(!small.isContinuous() && small.data == backing.data, "ROI test does not exercise upload identity");
-        display.set_time(.04);
-        display.display_add("detect", small, {}, {}, {}, 320);
-        display.display_add("track", backing, {}, {}, {}, 320);
-        display.display_add("shoot", small, {}, {}, {}, 320);
-        display.end_frame();
+        {
+            const auto display_frame = display.begin_frame(.04);
+            display.display_add("detect", small, {}, {}, {}, 320);
+            display.display_add("track", backing, {}, {}, {}, 320);
+            display.display_add("shoot", small, {}, {}, {}, 320);
+        }
         display.poll();
         require(capture(dw).at<cv::Vec3b>(200, 20) == cv::Vec3b(41, 52, 63) &&
                     capture(tw).at<cv::Vec3b>(200, 20) == cv::Vec3b(11, 22, 33) &&
@@ -109,38 +126,40 @@ int main(int argc, char **argv)
                 "Shared or non-contiguous upload changed colors or mixed different image dimensions");
         // 上次poll已完成；相同地址装入新图像时必须重新转换，不能只按data跨帧命中。
         backing.setTo(cv::Scalar(81, 92, 103));
-        display.set_time(.08);
-        for (auto *name : {"detect", "track", "shoot"})
-            display.display_add(name, small, {}, {}, {}, 320);
-        display.end_frame();
+        {
+            const auto display_frame = display.begin_frame(.08);
+            for (auto *name : {"detect", "track", "shoot"})
+                display.display_add(name, small, {}, {}, {}, 320);
+        }
         display.poll();
         for (auto *value : {dw, tw, sw})
             require(capture(value).at<cv::Vec3b>(200, 20) == cv::Vec3b(81, 92, 103),
                     "Reused camera storage displayed the previous frame");
-        display.set_time(0); // 恢复下面采样与回退用例的起点。
-        for (auto *name : {"detect", "track", "shoot"})
-            display.display_add(name, detect, {}, {}, {}, 320);
-        display.end_frame();
+        {
+            const auto display_frame = display.begin_frame(0); // 恢复下面采样与回退用例的起点。
+            for (auto *name : {"detect", "track", "shoot"})
+                display.display_add(name, detect, {}, {}, {}, 320);
+        }
         display.poll();
 
         // 采样间隔内可提前跳过图元准备；SDL不记录数值。
-        display.set_time(.001);
-        require(!display.image_due() && !display.values_enabled(), "Sampled SDL frame still requests debug work");
-        display.display_add("detect", cv::Mat::zeros(detect.size(), detect.type()), {}, {}, {}, 320);
-        display.scalar("test/value", 0);
-        display.end_frame();
+        {
+            const auto display_frame = display.begin_frame(.001);
+            require(!display.image_due() && !display.values_enabled(), "Sampled SDL frame still requests debug work");
+            display.display_add("detect", cv::Mat::zeros(detect.size(), detect.type()), {}, {}, {}, 320);
+            display.scalar("test/value", 0);
+        }
         display.poll();
         require(capture(dw).at<cv::Vec3b>(200, 20) == cv::Vec3b(10, 20, 30),
                 "A sampled-out image replaced the displayed frame");
         // 连续发布两组可显示帧但不poll；只保留最新帧，临时图像离开作用域后仍有效。
         for (int i = 1; i <= 2; ++i)
         {
-            display.set_time(i / 25.);
+            const auto display_frame = display.begin_frame(i / 25.);
             cv::Mat newer(240, 320, CV_8UC3, cv::Scalar(100 + i, 110, 120));
             for (const auto *name : {"detect", "track", "shoot"})
                 display.display_add(name, newer, {}, {}, {}, 320);
             display.scalar("test/value", i);
-            display.end_frame();
         }
         display.poll();
         for (auto *value : {dw, tw, sw})
@@ -159,10 +178,11 @@ int main(int argc, char **argv)
         display.poll(&controls);
         require(!controls.quit && visible_windows() == 2 && !(SDL_GetWindowFlags(tw) & SDL_WINDOW_SHOWN),
                 "Closing track stopped playback or hid another module");
-        display.set_time(1);
-        for (const auto *name : {"detect", "track", "shoot"})
-            display.display_add(name, detect, {}, {}, {}, 320);
-        display.end_frame();
+        {
+            const auto display_frame = display.begin_frame(1);
+            for (const auto *name : {"detect", "track", "shoot"})
+                display.display_add(name, detect, {}, {}, {}, 320);
+        }
         display.poll();
         require(visible_windows() == 2 && !(SDL_GetWindowFlags(tw) & SDL_WINDOW_SHOWN) &&
                     capture(sw).at<cv::Vec3b>(200, 20) == cv::Vec3b(10, 20, 30),
@@ -178,9 +198,11 @@ int main(int argc, char **argv)
         };
         key(SDLK_SPACE);
         require(controls.paused && !controls.take_step(), "Window keyboard did not pause playback");
-        display.set_time(1.001); // 与上一帧1.0秒处于同一个采样区间。
-        display.display_add("detect", cv::Mat(detect.size(), detect.type(), cv::Scalar(80, 90, 100)), {}, {}, {}, 320);
-        display.end_frame();
+        {
+            const auto display_frame = display.begin_frame(1.001); // 与上一帧1.0秒处于同一个采样区间。
+            display.display_add("detect", cv::Mat(detect.size(), detect.type(), cv::Scalar(80, 90, 100)), {}, {}, {},
+                                320);
+        }
         display.poll(&controls);
         require(capture(dw).at<cv::Vec3b>(200, 20) == cv::Vec3b(80, 90, 100),
                 "Paused replay step was hidden by the SDL image sampling limit");
@@ -203,10 +225,11 @@ int main(int argc, char **argv)
             for (unsigned i = 0; i < names.size(); ++i)
                 if (mask & (1u << i)) views.push_back({names[i]});
             display.layout(views);
-            display.set_time(0);
-            for (auto *name : names)
-                display.display_add(name, detect, {}, {}, {}, 320);
-            display.end_frame();
+            {
+                const auto display_frame = display.begin_frame(0);
+                for (auto *name : names)
+                    display.display_add(name, detect, {}, {}, {}, 320);
+            }
             display.poll();
             for (unsigned i = 0; i < names.size(); ++i)
                 require(bool(window(names[i])) == bool(mask & (1u << i)), "Module debug switch ignored");
@@ -216,21 +239,23 @@ int main(int argc, char **argv)
         // 通用布局不预设打符名称；其他应用也能复用，未列出的窗口不得出现。
         display.start(false, {}, {}, "sdl");
         display.layout({{"calibration"}});
-        display.set_time(0);
-        display.display_add("detect", detect, {}, {}, {}, 320);
-        display.display_add("calibration", detect, {}, {}, {}, 320);
-        display.end_frame();
+        {
+            const auto display_frame = display.begin_frame(0);
+            display.display_add("detect", detect, {}, {}, {}, 320);
+            display.display_add("calibration", detect, {}, {}, {}, 320);
+        }
         display.poll();
         require(window("calibration") && !window("detect") && visible_windows() == 1,
                 "Display layout still depends on rune module names");
         display.shutdown();
         // 独立相机预览未设置固定布局，仍按自己的名称创建一个窗口。
         display.start(false, {}, {}, "sdl");
-        display.set_time(0);
         cv::Mat full_size(480, 640, CV_8UC3, cv::Scalar(10, 20, 30));
-        display.display_add("camera", full_size, {}, {{320, 240, {0, 255, 0, 255}, 6}}, {}, 320);
-        full_size.release(); // 提交任务拥有引用，不依赖调用方cv::Mat对象的生命周期。
-        display.end_frame();
+        {
+            const auto display_frame = display.begin_frame(0);
+            display.display_add("camera", full_size, {}, {{320, 240, {0, 255, 0, 255}, 6}}, {}, 320);
+            full_size.release(); // 提交任务拥有引用，不依赖调用方cv::Mat对象的生命周期。
+        }
         display.poll();
         require(window("camera") && visible_windows() == 1, "Independent camera preview broke");
         require(capture(window("camera")).at<cv::Vec3b>(120, 160)[1] > 200 &&

@@ -31,7 +31,6 @@ public:
         std::vector<RuneIcon> markers;
         std::vector<Board> boards;
         std::vector<LightArm> light_arms;
-        std::vector<PoseDetection> raw_poses;
         cv::Mat mask;
     };
 

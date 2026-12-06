@@ -24,12 +24,12 @@ struct RuneObservable
     cv::Mat distort_coeffs;
     Eigen::Isometry3d T_camera2world = Eigen::Isometry3d::Identity();
 
-    static constexpr int kFeatureIcon  = 0;
-    static constexpr int kFeatureCount = 6;
+    static constexpr int kFeatureIcon  = 0; // R旋转中心
+    static constexpr int kFeatureCount = 6; // 总特征数量：R点 + 5个符板图标，合计6个
 
     std::array<Eigen::Vector2d, kFeatureCount> points_in_image;  // 原图像素；不可见点置零。
-    std::array<Eigen::Vector3d, kFeatureCount> points_in_camera; // RMCS 前/左/上相机系，单位米。
-    std::array<bool, kFeatureCount> visible;              // 投影有效且光学深度大于 0.1 m。
+    std::array<Eigen::Vector3d, kFeatureCount> points_in_camera; // OpenCV 右/下/前相机系，单位米。
+    std::array<bool, kFeatureCount> visible;                     // 投影有效且光学深度大于 0.1 m。
 
     /**
      * @brief 从状态和相机变换刷新 R 与五个符板中心的投影。

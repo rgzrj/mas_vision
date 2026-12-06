@@ -57,13 +57,13 @@ void ArmorShoot::reset()
     debug_aim_point  = {false, Eigen::Vector4d::Zero(), false, -1, AimMode::TRACK};
 }
 
-SendPacket ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::steady_clock::time_point timestamp,
-                            const Eigen::Matrix3d &R_gimbal2world, std::chrono::steady_clock::time_point processing_time,
-                            const cv::Mat &bgr_img)
+AimResult ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::steady_clock::time_point timestamp,
+                            const Eigen::Matrix3d &R_gimbal2world,
+                            std::chrono::steady_clock::time_point processing_time, const cv::Mat &bgr_img)
 {
     debug_aim_point = {false, Eigen::Vector4d::Zero(), false, -1, AimMode::TRACK};
 
-    const auto finish = [&](SendPacket value)
+    const auto finish = [&](AimResult value)
     {
         shoot_debug_.draw(bgr_img, target, value, debug_aim_point, R_gimbal2world);
         return value;
@@ -77,7 +77,7 @@ SendPacket ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::s
     // 无目标情况处理
     if (!target.has_value())
     {
-        return finish({false, last_target_yaw_, last_target_pitch_, 0});
+        return finish({false, static_cast<float>(gimbal_yaw), static_cast<float>(gimbal_pitch), false});
     }
 
     // 总延迟 = 处理延迟 + 发弹延迟
@@ -99,12 +99,13 @@ SendPacket ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::s
     {
         debug_aim_point.valid = false;
 
-        return finish({true, last_target_yaw_, last_target_pitch_, 0});
+        return finish({true, static_cast<float>(gimbal_yaw), static_cast<float>(gimbal_pitch), false});
     }
 
     // 迭代求解飞行时间 (最多 10 次，收敛条件：相邻两次 fly_time 差 < 0.001)
-    bool   converged     = false;
-    double prev_fly_time = trajectory0.fly_time;
+    bool   converged        = false;
+    double prev_fly_time    = trajectory0.fly_time;
+    double trajectory_pitch = trajectory0.pitch;
 
     for (int iter = 0; iter < 10; ++iter)
     {
@@ -120,7 +121,7 @@ SendPacket ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::s
 
         if (!aim_point_iter.valid)
         {
-            return finish({true, last_target_yaw_, last_target_pitch_, 0});
+            return finish({true, static_cast<float>(gimbal_yaw), static_cast<float>(gimbal_pitch), false});
         }
 
         // 计算新弹道
@@ -134,8 +135,11 @@ SendPacket ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::s
             MAS_LOG_DEBUG("Unsolvable trajectory in iter {}: speed={:.2f}, d={:.2f}, z={:.2f}", iter + 1, bullet_speed_, d, xyz.z());
             debug_aim_point.valid = false;
 
-            return finish({true, last_target_yaw_, last_target_pitch_, 0});
+            return finish({true, static_cast<float>(gimbal_yaw), static_cast<float>(gimbal_pitch), false});
         }
+
+        // 保留本次选板对应的有效弹道，最终角度不再另算或回退默认仰角限制。
+        trajectory_pitch = current_traj.pitch;
 
         // 检查收敛条件
         if (std::abs(current_traj.fly_time - prev_fly_time) < 0.001)
@@ -169,8 +173,7 @@ SendPacket ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::s
     // 更新状态变量
     last_target_yaw_ = yaw;
 
-    double pitch = -(rm_utils::Trajectory(bullet_speed_, final_xyz.head<2>().norm(), final_xyz.z(),
-                                         gravity_, air_resistance_).pitch + pitch_offset_);
+    double pitch = -(trajectory_pitch + pitch_offset_);
 
     float dist = static_cast<float>(final_xyz.head<2>().norm());
 
@@ -178,14 +181,14 @@ SendPacket ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::s
     double yaw_tolerance   = dist < 3.0 ? yaw_tolerance_near_ : yaw_tolerance_far_;
     double pitch_tolerance = dist < 3.0 ? pitch_tolerance_near_ : pitch_tolerance_far_;
 
-    uint8_t fire = 0;
+    bool should_shoot = false;
     if (converged && debug_aim_point.valid && debug_aim_point.fire_allowed)
     {
         bool yaw_ok   = std::abs(rm_utils::limit_rad(gimbal_yaw - yaw)) < yaw_tolerance;
         bool pitch_ok = std::abs(gimbal_pitch - pitch) < pitch_tolerance;
 
         if (yaw_ok && pitch_ok)
-            fire = 1;
+            should_shoot = true;
     }
 
     // Plotter 输出
@@ -193,9 +196,9 @@ SendPacket ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::s
     {
         nlohmann::json data;
 
-        // SendPacket 数据
+        // 保留既有 Plotter 字段，避免已有分析脚本因领域类型改名失效。
         data["SendPacket"]["found"]        = 1;
-        data["SendPacket"]["fire_advice"]  = fire;
+        data["SendPacket"]["fire_advice"]  = should_shoot;
         data["SendPacket"]["target_yaw"]   = yaw * 57.3f;   // 转换为度
         data["SendPacket"]["target_pitch"] = pitch * 57.3f; // 转换为度
 
@@ -216,11 +219,11 @@ SendPacket ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::s
     }
 
     // 返回结果
-    SendPacket result;
+    AimResult result;
     result.found        = true;
-    result.fire_advice  = fire;
-    result.target_yaw   = yaw;
-    result.target_pitch = pitch;
+    result.aim_yaw      = yaw;
+    result.aim_pitch    = pitch;
+    result.should_shoot = should_shoot;
 
     last_target_pitch_ = pitch;
     last_target_yaw_   = yaw;

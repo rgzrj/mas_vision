@@ -18,6 +18,11 @@ if(VISION_GPU_PROFILE_ONLY)
 endif()
 
 # auto_aim 模块回归。
+add_executable(armor_shoot_test auto_aim/armor_shoot_test.cpp)
+vision_target_options(armor_shoot_test)
+target_link_libraries(armor_shoot_test PRIVATE auto_aim)
+add_test(NAME armor_shoot_test COMMAND armor_shoot_test)
+
 add_executable(armor_replay_test auto_aim/armor_replay_test.cpp)
 vision_target_options(armor_replay_test)
 target_compile_definitions(armor_replay_test PRIVATE BUFF_PROJECT_DIR="${PROJECT_SOURCE_DIR}")
@@ -151,12 +156,7 @@ target_link_libraries(serial_protocol_test PRIVATE hardware_common buff_options 
 add_test(NAME serial_protocol_test COMMAND serial_protocol_test)
 set_tests_properties(serial_protocol_test PROPERTIES TIMEOUT 60)
 
-add_executable(frame_pool_test hardware/frame_pool_test.cpp)
-vision_target_options(frame_pool_test)
-target_link_libraries(frame_pool_test PRIVATE hardware_common buff_utils)
-add_test(NAME frame_pool_test COMMAND frame_pool_test)
-
-add_executable(vision_routing_test threads/vision_routing_test.cpp)
+add_executable(vision_routing_test runtime/vision_routing_test.cpp)
 vision_target_options(vision_routing_test)
 target_link_libraries(vision_routing_test PRIVATE hardware_common Eigen3::Eigen Threads::Threads)
 add_test(NAME vision_routing_test COMMAND vision_routing_test)
@@ -167,15 +167,33 @@ target_include_directories(serial_state_test BEFORE PRIVATE ${CMAKE_CURRENT_SOUR
 target_link_libraries(serial_state_test PRIVATE hardware_common buff_utils Eigen3::Eigen ${BUFF_YAML_TARGET})
 add_test(NAME serial_state_test COMMAND serial_state_test)
 
-# threads 模块回归。
-add_executable(router_runtime_test threads/router_runtime_test.cpp
-    ${VISION_SOURCE_DIR}/threads/vision_router/vision_router.cpp
+# runtime 模块回归。
+add_executable(vision_runtime_test runtime/vision_runtime_test.cpp
+    ${VISION_SOURCE_DIR}/runtime/vision_worker/vision_worker.cpp
+    ${VISION_SOURCE_DIR}/runtime/armor_pipeline/armor_pipeline.cpp
+    ${VISION_SOURCE_DIR}/runtime/buff_pipeline/buff_pipeline.cpp
     ${VISION_SOURCE_DIR}/hardware/serial/user_serial.cpp)
-vision_target_options(router_runtime_test)
-target_include_directories(router_runtime_test BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/common/mock_serial)
-target_link_libraries(router_runtime_test PRIVATE hardware_common auto_aim auto_buff ${BUFF_YAML_TARGET})
-add_test(NAME router_runtime_test COMMAND router_runtime_test)
-set_tests_properties(router_runtime_test PROPERTIES TIMEOUT 10)
+vision_target_options(vision_runtime_test)
+target_compile_definitions(vision_runtime_test PRIVATE BUFF_PROJECT_DIR="${VISION_SOURCE_DIR}")
+target_include_directories(vision_runtime_test BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/common/mock_serial)
+target_link_libraries(vision_runtime_test PRIVATE hardware_common auto_aim auto_buff ${BUFF_YAML_TARGET})
+add_test(NAME vision_runtime_test COMMAND vision_runtime_test)
+set_tests_properties(vision_runtime_test PROPERTIES TIMEOUT 20)
+
+add_executable(camera_factory_test hardware/camera_factory_test.cpp)
+vision_target_options(camera_factory_test)
+target_link_libraries(camera_factory_test PRIVATE camera)
+add_test(NAME camera_factory_test COMMAND camera_factory_test)
+
+add_executable(latest_frame_slot_test hardware/latest_frame_slot_test.cpp)
+vision_target_options(latest_frame_slot_test)
+target_link_libraries(latest_frame_slot_test PRIVATE hardware_common Threads::Threads)
+add_test(NAME latest_frame_slot_test COMMAND latest_frame_slot_test)
+
+add_executable(pose_history_test hardware/pose_history_test.cpp)
+vision_target_options(pose_history_test)
+target_link_libraries(pose_history_test PRIVATE hardware_common Eigen3::Eigen)
+add_test(NAME pose_history_test COMMAND pose_history_test)
 
 # apps 模块回归。
 add_executable(replay_test apps/replay_test.cpp)
@@ -196,7 +214,7 @@ add_test(NAME mas_log_test COMMAND mas_log_test)
 
 # 根据推理 SDK 构建对应的执行检查。
 if(YOLO_RUNTIME STREQUAL "OPENVINO")
-    add_executable(opencv_threads_test threads/opencv_threads_test.cpp)
+    add_executable(opencv_threads_test runtime/opencv_threads_test.cpp)
     vision_target_options(opencv_threads_test)
     target_compile_definitions(opencv_threads_test PRIVATE BUFF_PROJECT_DIR="${VISION_SOURCE_DIR}")
     target_link_libraries(opencv_threads_test PRIVATE auto_aim auto_buff ${BUFF_YAML_TARGET})

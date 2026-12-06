@@ -7,15 +7,11 @@
 #include "mas_log.hpp"
 #include "rm_utils/display/display.hpp"
 #include "auto_aim/debug/armor_debug.hpp"
-#include "auto_aim/debug/visualize/track_debug.hpp"
-#include "auto_aim/debug/visualize/shoot_debug.hpp"
-#include "auto_aim/debug/visualize/detect_debug.hpp"
 #include "auto_buff/debug/buff_debug.hpp"
-#include "auto_buff/debug/visualize/detect_debug.hpp"
-#include "auto_buff/debug/visualize/track_debug.hpp"
-#include "auto_buff/debug/visualize/shoot_debug.hpp"
 #include <opencv2/imgproc.hpp>
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <fstream>
 #include <thread>
@@ -69,6 +65,15 @@ private:
     bool enabled_ = false;
 };
 } // namespace
+
+std::string normalize_replay_color(std::string color)
+{
+    std::ranges::transform(color, color.begin(), [](unsigned char c) { return std::tolower(c); });
+    if (color != "red" && color != "blue")
+        throw std::runtime_error("Replay color must be red or blue");
+    return color;
+}
+
 int run_replay(const std::filesystem::path &path, bool check_only)
 try
 {
@@ -141,23 +146,9 @@ try
     if (!std::isfinite(speed) || speed < 0)
         throw std::runtime_error("Playback speed must be finite and nonnegative");
     const bool show       = legacy ? settings["display"].as<bool>(true) : config["playback"]["display"].as<bool>(true);
-    auto &display         = rm_utils::Display::getInstance();
-    auto debug_parameters = YAML::Clone(parameters);
-    if (!show)
-        for (const auto *name : (pipeline == "armor" ? std::array{"armor_detector", "armor_track", "armor_shoot"}
-                                                     : std::array{"detect", "track", "shoot"}))
-        {
-            auto module = debug_parameters[pipeline == "armor" ? "auto_aim" : "auto_buff"][name];
-            if (pipeline == "buff" && std::string(name) == "detect")
-                module["common"]["debug"] = false;
-            else
-                module["debug"] = false;
-        }
+    auto &display = rm_utils::Display::getInstance();
     if (!show && armor)
     {
-        // 原始pose/track开关也受回放的display选项约束，Plotter开关保持独立。
-        debug_parameters["auto_aim"]["armor_track"]["armor_track_debug"] = false;
-        debug_parameters["auto_aim"]["armor_track"]["armor_pose_debug"]  = false;
         armor->detector.disable_debug();
         armor->tracker.disable_debug();
         armor->shooter.disable_debug();
@@ -168,8 +159,8 @@ try
         buff->tracker.disable_debug();
         buff->shooter.disable_debug();
     }
-    const auto armor_views = armor ? auto_aim::ArmorDebug::enabled_views(debug_parameters) : 0;
-    const auto buff_views  = buff ? auto_buff::BuffDebug::enabled_views(debug_parameters) : 0;
+    const auto armor_views = show && armor ? auto_aim::ArmorDebug::enabled_views(parameters) : 0;
+    const auto buff_views  = show && buff ? auto_buff::BuffDebug::enabled_views(parameters) : 0;
     if (armor_views || buff_views)
     {
         display.start(parameters["display"] ? parameters["display"] : config["display"], algorithm_path, output);
@@ -186,11 +177,9 @@ try
         if (show)
             display.poll(&control);
     };
-    const auto local_color =
-        pipeline == "buff"
-            ? parameters["auto_buff"]["detect"]["common"]["color"].as<std::string>("red")
-            : (parameters["auto_aim"]["armor_detector"]["detect_color"].as<std::string>("RED") == "BLUE" ? "blue"
-                                                                                                         : "red");
+    const auto local_color = normalize_replay_color(
+        pipeline == "buff" ? parameters["auto_buff"]["detect"]["common"]["color"].as<std::string>("red")
+                           : parameters["auto_aim"]["armor_detector"]["detect_color"].as<std::string>("red"));
     int last_mode       = 0;
     std::int64_t frames = 0, tracked = 0, missing_pose = 0, inactive = 0, previous_ns = -1;
     auto previous_start = std::chrono::steady_clock::now();
@@ -263,12 +252,8 @@ try
         if (armor)
         {
             armor->detector.ArmorDetector_Set_Color(color == "blue" ? auto_aim::BLUE : auto_aim::RED);
-            std::unique_lock display_frame(display.frame_mutex(), std::defer_lock);
-            if (armor_views)
-            {
-                display_frame.lock();
-                display.set_time(frame.timestamp_ns * 1e-9);
-            }
+            const auto display_frame =
+                armor_views ? display.begin_frame(frame.timestamp_ns * 1e-9) : rm_utils::Display::Frame{};
             ArmorResult result;
             if (active)
                 result = process_armor_frame(*armor, frame.image, exposure, frame.pose, paired, false);
@@ -279,25 +264,13 @@ try
             {
                 auto_aim::ArmorDebug::unavailable(frame.image, armor_views,
                                                   active ? "Pose unavailable" : "mode_inactive", !active);
-                if (armor_views & 2)
-                    auto_aim::TrackDebug::clear();
-                if (armor_views & 4)
-                    auto_aim::ShootDebug::clear();
-                if (!active && (armor_views & 1))
-                    auto_aim::DetectDebug::clear();
             }
-            if (armor_views)
-                display.end_frame();
         }
 
         else
         {
-            std::unique_lock display_frame(display.frame_mutex(), std::defer_lock);
-            if (buff_views)
-            {
-                display_frame.lock();
-                display.set_time(frame.timestamp_ns * 1e-9);
-            }
+            const auto display_frame =
+                buff_views ? display.begin_frame(frame.timestamp_ns * 1e-9) : rm_utils::Display::Frame{};
             BuffFrame input;
             input.image              = frame.image;
             input.exposure_timestamp = exposure;
@@ -316,15 +289,7 @@ try
             {
                 auto_buff::BuffDebug::unavailable(frame.image, buff_views,
                                                   active ? "Pose unavailable" : "mode_inactive", !active);
-                if (buff_views & 2)
-                    auto_buff::TrackDebug::clear();
-                if (buff_views & 4)
-                    auto_buff::ShootDebug::clear();
-                if (!active && (buff_views & 1))
-                    auto_buff::DetectDebug::clear();
             }
-            if (buff_views)
-                display.end_frame();
         }
         ++frames;
     }

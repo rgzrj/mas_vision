@@ -38,6 +38,7 @@ int main()
         const auto config = std::filesystem::temp_directory_path() / "mas_vision_serial_state_test.yaml";
         std::ofstream(config) << "serial: {port: mock, data_timeout_ms: 1000}\n";
         auto &serial = UserSerial::getInstance(config.string());
+        hardware::PoseHistory poses;
         // 通过生产接收解析与公开姿态查询验证插值，不访问内部容器。
         using namespace std::chrono_literals;
         const auto before_first = std::chrono::steady_clock::now();
@@ -48,18 +49,19 @@ int main()
         const Eigen::Quaterniond rotated(Eigen::AngleAxisd(std::numbers::pi / 2, Eigen::Vector3d::UnitZ()));
         feed(serial, 0, rotated);
         const auto after_second = std::chrono::steady_clock::now();
-        require(!serial.poseAt(before_first - 1ms) && !serial.poseAt(after_second + 1ms),
+        require(!serial.poseAt(poses, before_first - 1ms) && !serial.poseAt(poses, after_second + 1ms),
                 "Pose query silently clamped outside history");
-        const auto left = serial.poseAt(left_time);
-        const auto right = serial.poseAt(right_time);
-        const auto midpoint = serial.poseAt(left_time + (right_time - left_time) / 2);
+        const auto left     = serial.poseAt(poses, left_time);
+        const auto right    = serial.poseAt(poses, right_time);
+        const auto midpoint = serial.poseAt(poses, left_time + (right_time - left_time) / 2);
         require(left && right && midpoint && midpoint->angularDistance(left->slerp(.5, *right)) < 1e-6,
                 "UserSerial pose interpolation changed");
-        require(serial.q(before_first - 1ms).angularDistance(rotated) < 1e-6,
-                "Legacy q() no longer falls back to the latest pose");
+        const auto latest = serial.latestPose();
+        require(latest.valid && latest.sample && latest.sample->quaternion.angularDistance(rotated) < 1e-6,
+                "Latest pose snapshot did not retain the received orientation");
         std::this_thread::sleep_for(1100ms);
         feed(serial, 0);
-        require(!serial.poseAt(after_second + 500ms), "Pose interpolation bridged an excessive sample gap");
+        require(!serial.poseAt(poses, after_second + 500ms), "Pose interpolation bridged an excessive sample gap");
 
         for (int i = 0; i < 5100; ++i)
             feed(serial, 0);
@@ -83,16 +85,37 @@ int main()
         const auto switched = serial.getVisionState();
         require(switched.mode == state.mode && switched.epoch == state.epoch + 2,
                 "A->B->A lost a mode transition");
-        serial.pollPose();
-        require(!serial.poseAt(left_time), "Bounded pose history retained samples beyond its capacity");
+        serial.pollPose(poses);
+        require(!serial.poseAt(poses, left_time), "Bounded pose history retained samples beyond its capacity");
         serial.reconnect();
         const auto reconnected = serial.getVisionState();
         require(reconnected.mode == switched.mode && reconnected.epoch == switched.epoch + 1,
                 "Reconnect did not invalidate the previous mode version");
+        require(!serial.latestPose().valid && !serial.latestPose().sample, "Reconnect retained a valid latest pose");
         feed(serial, 2);
-        require(!serial.poseAt(right_time), "Reconnect retained a pose from the previous session");
+        require(!serial.poseAt(poses, right_time), "Reconnect retained a pose from the previous session");
         feed(serial, 3);
         require(serial.getVisionMode() == SMALL_RUNE_BLUE, "Pose consumer failed to recover after a full queue");
+        std::atomic<bool> finished{false};
+        std::jthread writer(
+            [&]
+            {
+                for (int i = 0; i < 128; ++i)
+                    feed(serial, i % 2, i % 2 ? rotated : Eigen::Quaterniond::Identity());
+                finished = true;
+            });
+        do
+        {
+            const auto snapshot = serial.latestPose();
+            if (snapshot.sample && snapshot.state.mode <= AUTO_AIM_BLUE)
+            {
+                const auto expected = snapshot.state.mode == AUTO_AIM_BLUE ? rotated : Eigen::Quaterniond::Identity();
+                require(snapshot.sample->quaternion.angularDistance(expected) < 1e-6,
+                        "Latest pose and mode were read from different publications");
+            }
+            std::this_thread::yield();
+        } while (!finished);
+        writer.join();
         serial.closeSerial();
         std::filesystem::remove(config);
         std::cout << "Production serial parser: full queue, mode versions, reconnect and packet encoding passed\n";

@@ -35,17 +35,16 @@ TEST_MAIN
             ShootDebug shoot(true);
             for (int i = 0; i < 3; ++i)
             {
-                display.set_time(i / 50.);
+                const auto display_frame = display.begin_frame(i / 50.);
                 const auto detection = tests::detect(detect, image, i / 50.);
                 detect.draw(detection);
                 track.draw({}, image);
                 shoot.draw({}, {}, image);
-                display.end_frame();
             }
-            BuffDebug::unavailable(image, 7, "Pose unavailable");
-            TrackDebug::clear();
-            ShootDebug::clear();
-            display.end_frame();
+            {
+                const auto display_frame = display.begin_frame(3 / 50.);
+                BuffDebug::unavailable(image, 7, "Pose unavailable");
+            }
             tests::require(cv::norm(image, original, cv::NORM_INF) == 0, "Debug modified the camera buffer");
             display.shutdown();
             tests::require(std::filesystem::file_size(file) > 1024, "Debug recording is empty");

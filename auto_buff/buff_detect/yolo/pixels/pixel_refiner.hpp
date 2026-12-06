@@ -1,5 +1,5 @@
 #pragma once
-#include "../../buff_detector.hpp"
+#include "../observation/pose_output.hpp"
 
 #include <span>
 
@@ -25,4 +25,4 @@ bool refine_yolo_board_pixels(const cv::Mat &image, Board &board, std::span<cons
  * @return 至少有可靠的原始或精修中心；缺失端点绝不按对称关系补齐。
  */
 bool refine_yolo_pose_pixels(const cv::Mat &image, const PoseDetection &pose, Board &board, bool center_valid);
-}
+} // namespace auto_buff

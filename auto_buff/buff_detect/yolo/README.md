@@ -27,7 +27,7 @@ cmake --build build-trt --target mas_vision tensorrt_execution_test -j4
 
 在原 YAML 的 `auto_buff.detect` 下选 `backend: yolo`，仅将 `yolo.model` 改为 `../output/engines/rune_szu_fp16.engine`，`yolo.device` 设为 `GPU`。共有颜色和 debug 配置照旧。运行 `./build-trt/mas_vision`。
 
-engine 内部允许 FP16，外部接口固定 FP32/LINEAR，输入 `[1,3,480,640]`、输出 `[1,18,6300]`；不接受动态尺寸或带额外输出的模型。测试检查 FIFO、满槽拒收、槽位复用和带在途请求销毁，性能及识别精度需另行上机验收。CTest 未提供 engine 时跳过此硬件测试；几何与像素精修检查仍运行，固定使用 OpenVINO/CPU 的检查不运行。
+engine 内部允许 FP16，外部接口固定为 FP32/LINEAR 和 `[1,3,H,W] -> [1,18,N]`；`H`、`W`、`N` 从静态模型形状读取，不接受动态尺寸或额外输出。当前训练交付仍固定为输入 `[1,3,480,640]`、输出 `[1,18,6300]`。测试检查 FIFO、满槽拒收、槽位复用和带在途请求销毁，性能及识别精度需另行上机验收。CTest 未提供 engine 时跳过此硬件测试；几何与像素精修检查仍运行，固定使用 OpenVINO/CPU 的检查不运行。
 
 Intel 机器继续使用默认配置，或显式传 `-DYOLO_RUNTIME=OPENVINO`；模型仍使用 XML/ONNX。TensorRT 路径不加载 OpenVINO。
 

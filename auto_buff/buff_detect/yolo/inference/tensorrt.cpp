@@ -10,7 +10,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <fstream>
-#include <initializer_list>
+#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -19,9 +19,6 @@ namespace auto_buff
 {
 namespace
 {
-constexpr std::size_t kInputCount  = 3 * 480 * 640;
-constexpr std::size_t kOutputCount = kPoseChannels * 6300;
-
 void check_cuda(cudaError_t status, const char *operation)
 {
     if (status != cudaSuccess)
@@ -47,15 +44,14 @@ public:
     }
 };
 
-void check_tensor(const nvinfer1::ICudaEngine &engine, const char *name, std::initializer_list<std::int64_t> expected)
+void check_tensor(const nvinfer1::ICudaEngine &engine, const char *name)
 {
     const auto shape = engine.getTensorShape(name);
     if (engine.getTensorDataType(name) != nvinfer1::DataType::kFLOAT ||
         engine.getTensorFormat(name) != nvinfer1::TensorFormat::kLINEAR ||
-        engine.getTensorLocation(name) != nvinfer1::TensorLocation::kDEVICE ||
-        shape.nbDims != static_cast<int>(expected.size()) || !std::equal(expected.begin(), expected.end(), shape.d))
-        throw std::runtime_error(std::string("Unsupported TensorRT tensor: ") + name +
-                                 "; expected static FP32/LINEAR [1,3,480,640] -> [1,18,6300]");
+        engine.getTensorLocation(name) != nvinfer1::TensorLocation::kDEVICE || shape.nbDims <= 0 ||
+        std::ranges::any_of(std::span(shape.d, shape.nbDims), [](std::int64_t value) { return value <= 0; }))
+        throw std::runtime_error(std::string("Unsupported dynamic/non-FP32 TensorRT tensor: ") + name);
 }
 } // namespace
 
@@ -142,8 +138,19 @@ Inference::Inference(const YAML::Node &settings, const std::filesystem::path &re
     }
     if (!input_name || !output_name)
         throw std::runtime_error("TensorRT engine must have exactly one input and one output");
-    check_tensor(engine, input_name, {1, 3, kInputHeight, kInputWidth});
-    check_tensor(engine, output_name, {1, static_cast<std::int64_t>(kPoseChannels), 6300});
+    check_tensor(engine, input_name);
+    check_tensor(engine, output_name);
+
+    const auto input_shape  = engine.getTensorShape(input_name);
+    const auto output_shape = engine.getTensorShape(output_name);
+    if (input_shape.nbDims != 4 || input_shape.d[0] != 1 || input_shape.d[1] != 3 || output_shape.nbDims != 3 ||
+        output_shape.d[0] != 1 || output_shape.d[1] != kPoseChannels)
+        throw std::runtime_error("Expected static pose I/O [1,3,H,W] -> [1,18,N]");
+
+    input_height_ = static_cast<int>(input_shape.d[2]);
+    input_width_  = static_cast<int>(input_shape.d[3]);
+    input_count_  = 3 * static_cast<std::size_t>(input_height_) * input_width_;
+    output_count_ = kPoseChannels * static_cast<std::size_t>(output_shape.d[2]);
 
     for (auto &request : runtime_->requests)
     {
@@ -153,25 +160,32 @@ Inference::Inference(const YAML::Node &settings, const std::filesystem::path &re
 
         check_cuda(cudaStreamCreateWithFlags(&request.stream, cudaStreamNonBlocking), "Create CUDA stream");
         check_cuda(cudaEventCreateWithFlags(&request.done, cudaEventDisableTiming), "Create CUDA event");
-        check_cuda(cudaMallocHost(reinterpret_cast<void **>(&request.host_input), kInputCount * sizeof(float)),
+        check_cuda(cudaMallocHost(reinterpret_cast<void **>(&request.host_input), input_count_ * sizeof(float)),
                    "Allocate input staging buffer");
-        check_cuda(cudaMallocHost(reinterpret_cast<void **>(&request.host_output), kOutputCount * sizeof(float)),
+        check_cuda(cudaMallocHost(reinterpret_cast<void **>(&request.host_output), output_count_ * sizeof(float)),
                    "Allocate output staging buffer");
-        check_cuda(cudaMalloc(&request.device_input, kInputCount * sizeof(float)), "Allocate device input");
-        check_cuda(cudaMalloc(&request.device_output, kOutputCount * sizeof(float)), "Allocate device output");
+        check_cuda(cudaMalloc(&request.device_input, input_count_ * sizeof(float)), "Allocate device input");
+        check_cuda(cudaMalloc(&request.device_output, output_count_ * sizeof(float)), "Allocate device output");
 
         if (!request.context->setTensorAddress(input_name, request.device_input) ||
             !request.context->setTensorAddress(output_name, request.device_output))
             throw std::runtime_error("Cannot bind TensorRT input/output buffers");
     }
 
-    MAS_LOG_INFO("YOLO TensorRT: model={}, device=GPU, requests={}, io=FP32 [1,3,480,640] -> [1,18,6300]",
-                 model_path.string(), capacity_);
+    MAS_LOG_INFO("YOLO TensorRT: model={}, device=GPU, requests={}, io=FP32 [1,3,{},{}] -> [1,18,{}]",
+                 model_path.string(), capacity_, input_height_, input_width_, output_shape.d[2]);
     MAS_LOG_INFO("YOLO: opencv_threads={}, reuse_buffers={}", cv::getNumThreads(), reuse_buffers_);
 }
 
 Inference::~Inference()
 {
+    if (failed_)
+    {
+        // 设备状态不确定，保留流及其缓冲至进程退出，避免析构无限等待。
+        (void)runtime_.release();
+        return;
+    }
+
     runtime_.reset(); // 先等 CUDA 结束，再释放槽位保存的图像。
 }
 
@@ -183,12 +197,12 @@ float *Inference::input(std::size_t index)
 void Inference::start(std::size_t index)
 {
     auto &request = runtime_->requests[index];
-    check_cuda(cudaMemcpyAsync(request.device_input, request.host_input, kInputCount * sizeof(float),
+    check_cuda(cudaMemcpyAsync(request.device_input, request.host_input, input_count_ * sizeof(float),
                                cudaMemcpyHostToDevice, request.stream),
                "Upload input");
     if (!request.context->enqueueV3(request.stream))
         throw std::runtime_error("TensorRT enqueueV3 failed");
-    check_cuda(cudaMemcpyAsync(request.host_output, request.device_output, kOutputCount * sizeof(float),
+    check_cuda(cudaMemcpyAsync(request.host_output, request.device_output, output_count_ * sizeof(float),
                                cudaMemcpyDeviceToHost, request.stream),
                "Download output");
     check_cuda(cudaEventRecord(request.done, request.stream), "Record completion");
@@ -205,6 +219,6 @@ bool Inference::ready(std::size_t index)
 
 std::span<const float> Inference::output(std::size_t index)
 {
-    return {runtime_->requests[index].host_output, kOutputCount};
+    return {runtime_->requests[index].host_output, output_count_};
 }
 } // namespace auto_buff

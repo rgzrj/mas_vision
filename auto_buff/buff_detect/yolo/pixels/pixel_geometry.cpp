@@ -8,8 +8,7 @@
 namespace auto_buff
 {
 
-std::vector<std::vector<cv::Point>> yolo_color_contours(const cv::Mat &image, cv::Rect roi,
-                                                       EnemyColor color)
+std::vector<std::vector<cv::Point>> yolo_color_contours(const cv::Mat &image, cv::Rect roi, EnemyColor color)
 {
     roi &= cv::Rect(0, 0, image.cols, image.rows);
 
@@ -28,8 +27,7 @@ std::vector<std::vector<cv::Point>> yolo_color_contours(const cv::Mat &image, cv
     return contours;
 }
 
-std::vector<cv::Point> yolo_board_contour(const cv::Mat &image, const PoseDetection &pose,
-                                         EnemyColor color)
+std::vector<cv::Point> yolo_board_contour(const cv::Mat &image, const PoseDetection &pose, EnemyColor color)
 {
     std::vector<cv::Point2f> points;
     cv::Point2d search_center{};
@@ -39,16 +37,15 @@ std::vector<cv::Point> yolo_board_contour(const cv::Mat &image, const PoseDetect
         const auto p = pose.points[k];
 
         // 搜索中心和面积初值依赖完整四点，低分但坐标可用的点仍可作先验，最终端点须从像素重新实测。
-        if (!std::isfinite(p.x) || !std::isfinite(p.y) || p.x < 0 || p.y < 0 ||
-            p.x >= image.cols || p.y >= image.rows)
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || p.x < 0 || p.y < 0 || p.x >= image.cols || p.y >= image.rows)
             return {};
-            
+
         points.emplace_back(p);
-        search_center += p * .25; 
+        search_center += p * .25;
     }
 
-    const double area = .25 * CV_PI * cv::norm(pose.points[0] - pose.points[4]) *
-                        cv::norm(pose.points[1] - pose.points[3]);
+    const double area =
+        .25 * CV_PI * cv::norm(pose.points[0] - pose.points[4]) * cv::norm(pose.points[1] - pose.points[3]);
 
     if (area < 16)
         return {};
@@ -56,9 +53,9 @@ std::vector<cv::Point> yolo_board_contour(const cv::Mat &image, const PoseDetect
     if (pose.valid[2])
         points.emplace_back(pose.points[2]);
 
-    auto rectangle  = cv::minAreaRect(points);
+    auto rectangle = cv::minAreaRect(points);
     rectangle.size *= 1.4f;
-    const auto roi  = rectangle.boundingRect() & cv::Rect(0, 0, image.cols, image.rows);
+    const auto roi = rectangle.boundingRect() & cv::Rect(0, 0, image.cols, image.rows);
 
     std::vector<cv::Point> best;
     double best_error = .35; // 面积相对误差上限。
@@ -85,7 +82,7 @@ std::vector<cv::Point> yolo_board_contour(const cv::Mat &image, const PoseDetect
         if (error < best_error)
         {
             best_error = error;
-            best = contour;
+            best       = contour;
         }
     }
     return best;
@@ -101,7 +98,7 @@ EnemyColor yolo_board_color(const cv::Mat &image, const Board &board, const cv::
 }
 
 EnemyColor yolo_observation_color(const cv::Mat &image, std::span<const cv::Point2d> points, cv::Point2d center,
-                                   const cv::Rect2d &box)
+                                  const cv::Rect2d &box)
 {
     const auto bounds   = box & cv::Rect2d(0, 0, image.cols, image.rows);
     const double radius = std::min(box.width, box.height) / 2;
@@ -111,7 +108,7 @@ EnemyColor yolo_observation_color(const cv::Mat &image, std::span<const cv::Poin
 
     double red = 0, blue = 0;
     // 采样点数
-    int votes = 0;
+    int votes         = 0;
     const auto sample = [&](int x, int y, double weight = 1.)
     {
         const auto p         = image.at<cv::Vec3b>(y, x);
@@ -135,7 +132,7 @@ EnemyColor yolo_observation_color(const cv::Mat &image, std::span<const cv::Poin
         {
             if (point == cv::Point2d{} || !bounds.contains(point))
                 continue;
-                
+
             ++tips;
             const auto patch = cv::Rect(cvRound(point.x) - half, cvRound(point.y) - half, half * 2 + 1, half * 2 + 1) &
                                cv::Rect(bounds) & cv::Rect(0, 0, image.cols, image.rows);
@@ -171,9 +168,9 @@ void extract_yolo_light_arm_contour(const cv::Mat &image, LightArm &arm)
     arm.contour.clear();
 
     std::vector<cv::Point2f> points;
-    for (int k : PoseDetection::leaf_indices)
-        if (arm.pose.valid[k] && std::isfinite(arm.pose.points[k].x) && std::isfinite(arm.pose.points[k].y))
-            points.emplace_back(arm.pose.points[k]);
+    for (std::size_t k = 0; k < arm.arm_points.size(); ++k)
+        if (arm.arm_points_valid[k] && std::isfinite(arm.arm_points[k].x) && std::isfinite(arm.arm_points[k].y))
+            points.emplace_back(arm.arm_points[k]);
 
     if (points.size() < 3)
         return;
@@ -183,9 +180,8 @@ void extract_yolo_light_arm_contour(const cv::Mat &image, LightArm &arm)
 
     const auto box   = cv::boundingRect(points);
     const int margin = std::max(5, cvRound(std::max(box.width, box.height) * .2));
-    const auto roi   =
-        (box + cv::Size(margin * 2, margin * 2) - cv::Point(margin, margin)) & cv::Rect(0, 
-            0, image.cols, image.rows);
+    const auto roi =
+        (box + cv::Size(margin * 2, margin * 2) - cv::Point(margin, margin)) & cv::Rect(0, 0, image.cols, image.rows);
 
     if (roi.empty())
         return;
@@ -194,7 +190,7 @@ void extract_yolo_light_arm_contour(const cv::Mat &image, LightArm &arm)
     // Class 2 points locate the arm itself; never treat their mean as an armor center.
     const auto contours = yolo_color_contours(image, roi, arm.color);
     const double gate   = std::max(2., std::min(box.width, box.height) * .12);
-    double best         = std::numeric_limits<double>::max(), second = best;
+    double best = std::numeric_limits<double>::max(), second = best;
     for (const auto &contour : contours)
     {
         if (contour.size() < 8 || cv::contourArea(contour) < 8)
@@ -202,9 +198,9 @@ void extract_yolo_light_arm_contour(const cv::Mat &image, LightArm &arm)
 
         const auto bounds = cv::boundingRect(contour);
         if (bounds.x <= roi.x || bounds.y <= roi.y || bounds.br().x >= roi.br().x || bounds.br().y >= roi.br().y)
-            continue; 
+            continue;
 
-        if (arm.pose.valid[2] && cv::pointPolygonTest(contour, arm.pose.points[2], false) >= 0)
+        if (arm.r_hint_valid && cv::pointPolygonTest(contour, arm.r_hint, false) >= 0)
             continue;
 
         int support  = 0;
@@ -230,7 +226,7 @@ void extract_yolo_light_arm_contour(const cv::Mat &image, LightArm &arm)
     }
     // 两个候选误差接近，存在歧义，不输出轮廓。
     if (!arm.contour.empty() && second - best < .5)
-        arm.contour.clear(); 
+        arm.contour.clear();
 }
 
 } // namespace auto_buff

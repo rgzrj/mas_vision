@@ -63,9 +63,7 @@ std::vector<PoseDetection> decode_pose_output(std::span<const float> data, std::
     std::vector<PoseDetection> candidates;
     for (std::size_t n = 0; n < count; ++n)
     {
-        const auto value = [&](int c) {
-            return data[c * count + n];
-        };
+        const auto value = [&](int c) { return data[c * count + n]; };
         PoseDetection pose;
         pose.score = value(0);
         for (int c = 1; c < 3; ++c)
@@ -85,8 +83,8 @@ std::vector<PoseDetection> decode_pose_output(std::span<const float> data, std::
             const auto score = value(5 + 3 * k);
 
             pose.point_scores[k] = score;
-            pose.valid[k]        = std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(score) &&
-                                score >= point_confidence && p.x >= 0 && p.y >= 0 && p.x < size.width && p.y < size.height;
+            pose.valid[k] = std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(score) &&
+                            score >= point_confidence && p.x >= 0 && p.y >= 0 && p.x < size.width && p.y < size.height;
         }
         // 沿用上游至少三个有效点的要求；低分、越界点不会被裁到图像边缘后当真值。
         if (std::count(pose.valid.begin(), pose.valid.end(), true) >= 3)
@@ -101,12 +99,14 @@ std::vector<PoseDetection> decode_pose_output(std::span<const float> data, std::
     // 按目标置信度降序抑制重复候选；状态 0/1 同组去重，状态 2 单独成组。
     for (const auto &pose : candidates)
     {
-        const double gate    = pose.state == 2 ? distance / 3 : distance;
-        const bool duplicate = std::ranges::any_of(kept, [&](const auto &other)
-        {
-            return (pose.state == 2) == (other.state == 2) &&
-                   cv::norm(region_center(pose) - region_center(other)) < gate;
-        });
+        const double gate = pose.state == 2 ? distance / 3 : distance;
+        const bool duplicate =
+            std::ranges::any_of(kept,
+                                [&](const auto &other)
+                                {
+                                    return (pose.state == 2) == (other.state == 2) &&
+                                           cv::norm(region_center(pose) - region_center(other)) < gate;
+                                });
 
         if (!duplicate)
             kept.push_back(pose);
@@ -114,43 +114,44 @@ std::vector<PoseDetection> decode_pose_output(std::span<const float> data, std::
     return kept;
 }
 
-BuffDetector::Detection make_pose_detection(const std::vector<PoseDetection> &poses, const cv::Mat &image, EnemyColor color,
-                              bool refine, bool profiling)
+BuffDetector::Detection make_pose_detection(const std::vector<PoseDetection> &poses, const cv::Mat &image, bool refine,
+                                            YoloTiming &timing, bool profiling)
 {
     BuffDetector::Detection result;
-    if (color != EnemyColor::RED && color != EnemyColor::BLUE)
-        throw std::invalid_argument("YOLO observation color must be red or blue");
     for (const auto &pose : poses)
     {
         // 多片符板可以共享同一个 R；保留高分位置并合并相邻重复候选。
-        if (pose.valid[2] && !std::ranges::any_of(result.markers, [&](const auto &marker){
-                return cv::norm(marker.center - pose.points[2]) < 5;
-            }))
-            {
-                // R 无颜色类别，不能填筛选策略。
-                result.markers.push_back({pose.points[2], pose.score, EnemyColor::UNKNOWN, true});
-            }
+        if (pose.valid[2] && !std::ranges::any_of(result.markers, [&](const auto &marker)
+                                                  { return cv::norm(marker.center - pose.points[2]) < 5; }))
+        {
+            // R 无颜色类别，不能填筛选策略。
+            result.markers.push_back({pose.points[2], pose.score, EnemyColor::UNKNOWN, true});
+        }
 
         // 处理大符激活灯臂
         if (pose.state == 2)
         {
             LightArm arm;
-            arm.pose = pose;
             std::vector<cv::Point2d> samples;
             std::vector<cv::Point2f> tips;
 
             for (int k = 0; k < 4; ++k)
-                if (pose.valid[PoseDetection::leaf_indices[k]])
+            {
+                const auto index        = PoseDetection::leaf_indices[k];
+                arm.arm_points[k]       = pose.points[index];
+                arm.arm_points_valid[k] = pose.valid[index];
+                if (arm.arm_points_valid[k])
                 {
-                    samples.push_back(pose.points[PoseDetection::leaf_indices[k]]);
+                    samples.push_back(arm.arm_points[k]);
                     tips.emplace_back(samples.back());
                 }
+            }
+
+            arm.r_hint       = pose.points[2];
+            arm.r_hint_valid = pose.valid[2];
 
             if (!tips.empty())
                 arm.color = yolo_observation_color(image, samples, {}, cv::boundingRect(tips));
-
-            if (arm.color != EnemyColor::UNKNOWN && arm.color != color)
-                continue;
 
             // 灯臂轮廓提取。
             extract_yolo_light_arm_contour(image, arm);
@@ -180,19 +181,17 @@ BuffDetector::Detection make_pose_detection(const std::vector<PoseDetection> &po
             if (pose.valid[PoseDetection::leaf_indices[i]])
                 board.corners[i] = pose.points[PoseDetection::leaf_indices[i]];
 
-        board.features_valid = pose.state == 0 && center_valid;
+        // 未激活板和小符已激活圆环都提供同一组四点；只有大符灯臂走独立重建路径。
+        board.features_valid = center_valid;
         board.color          = yolo_board_color(image, board, bounds);
-
-        if (color != board.color)
-            continue;
 
         if (refine)
         {
             TracyCZoneN(refine_zone, "PixelRefine", profiling);
-            TimedZone refine_timer(yolo_timing.refine_ms, refine_zone, yolo_timing.enabled);
+            TimedZone refine_timer(timing.refine_ms, refine_zone, timing.enabled);
 
-            if (yolo_timing.enabled)
-                ++yolo_timing.refine_calls;
+            if (timing.enabled)
+                ++timing.refine_calls;
 
             center_valid = refine_yolo_pose_pixels(image, pose, board, center_valid);
         }
@@ -201,7 +200,6 @@ BuffDetector::Detection make_pose_detection(const std::vector<PoseDetection> &po
             continue;
 
         // 状态来自网络；像素几何只精修位置，不把已激活板改成待击板。
-        board.features_valid &= pose.state == 0;
         board.source = pose.state == 0 ? "yolo_inactive" : "yolo_small_activated";
         result.boards.push_back(board);
     }

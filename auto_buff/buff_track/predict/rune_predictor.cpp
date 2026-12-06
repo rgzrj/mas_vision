@@ -1,9 +1,7 @@
 #include "rune_predictor.hpp"
-#include "rm_utils/algorithm/conversion.hpp"
-#include "rm_utils/algorithm/reprojection.hpp"
+#include "auto_buff/buff_track/pose/rune_projection.hpp"
 
 #include <cmath>
-#include <numbers>
 
 namespace auto_buff
 {
@@ -69,25 +67,17 @@ auto predict_rune_features(const RuneState &state, double seconds, const cv::Mat
     auto future = state;
     future.transition(seconds);
 
-    auto result     = std::vector<RuneAssociation::Tracked>{};
-    const auto face = Eigen::AngleAxisd(future.face_yaw, Eigen::Vector3d::UnitZ());
-    const auto q    = Eigen::Quaterniond(transform.rotation());
-    const auto t    = Eigen::Vector3d(transform.translation());
+    RuneStateVector values;
+    values << future.x, future.y, future.z, future.rotation_speed, future.rotation_angle, future.face_yaw;
 
-    for (int slot = 0; slot < 5; ++slot)
-    {
-        const double angle = future.rotation_angle + slot * 2 * std::numbers::pi / 5;
-        const Eigen::Vector3d local(0, -kRuneGlobalRadius * std::sin(angle), kRuneGlobalRadius * std::cos(angle));
-        const Eigen::Vector3d world     = Eigen::Vector3d(future.x, future.y, future.z) + face * local;
-        const Eigen::Vector3d in_camera = q.conjugate() * (world - t);
-        const auto ocv                  = rm_utils::util::flu2opencv_position(in_camera);
+    RuneObservable observable{camera_matrix, distort_coeffs, transform};
+    observable.update(values);
 
-        if (!ocv.allFinite() || ocv.z() <= 0.1)
-            continue;
-        if (auto point = rm_utils::util::reproject_point(ocv, camera_matrix, distort_coeffs);
-            point && std::isfinite(point->x) && std::isfinite(point->y))
-            result.push_back({slot + 1, *point});
-    }
+    auto result = std::vector<RuneAssociation::Tracked>{};
+    for (int feature = 1; feature < RuneObservable::kFeatureCount; ++feature)
+        if (observable.visible[feature])
+            result.push_back({feature, cv::Point2d{observable.points_in_image[feature].x(),
+                                                   observable.points_in_image[feature].y()}});
 
     return result;
 }

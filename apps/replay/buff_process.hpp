@@ -8,7 +8,7 @@
 
 namespace app
 {
-// 仅供离线回放装配；实机直接在 buff_thread 中持有三个模块。
+// 仅供离线回放装配；实机直接在 vision_thread 中持有三个模块。
 struct BuffModules
 {
     std::unique_ptr<auto_buff::BuffDetector> detector;

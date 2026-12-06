@@ -26,6 +26,13 @@ void check_pose_decode()
 {
     using namespace auto_buff;
     using tests::require;
+    YoloTiming timing;
+    const auto make = [&](const std::vector<PoseDetection> &poses, const cv::Mat &image, EnemyColor color, bool refine)
+    {
+        auto detection = make_pose_detection(poses, image, refine, timing);
+        filter_rune_observations(detection, RuneMode::unknown, color);
+        return detection;
+    };
     constexpr std::size_t count = 4;
     std::vector<float> raw(18 * count);
     const std::array<cv::Point2d, 5> points{{{100, 50}, {50, 100}, {100, 300}, {150, 100}, {100, 150}}};
@@ -65,23 +72,25 @@ void check_pose_decode()
             cv::circle(image, pose.points[k], 5, {0, 0, 255}, -1);
     auto shared_r         = decoded;
     shared_r[1].points[2] = points[2];
-    auto result           = auto_buff::make_pose_detection(shared_r, image, auto_buff::EnemyColor::RED, false);
+    auto result           = make(shared_r, image, EnemyColor::RED, false);
     require(result.markers.size() == 1 && result.boards.size() == 2,
             "SZU shared R was duplicated or activated arm became a board");
     require(result.boards.front().corners == std::array<cv::Point2d, 4>{points[0], points[1], points[4], points[3]},
             "YOLO board corner order is not top/left/bottom/right");
-    require(result.light_arms.size() == 1 && result.light_arms[0].pose.points == shared_r.back().points,
-            "Big-activated raw points were discarded or refined while disabled");
-    const auto enabled_arm = make_pose_detection({shared_r.back()}, image, auto_buff::EnemyColor::RED, true);
+    const std::array expected_arm{shared_r.back().points[0], shared_r.back().points[1], shared_r.back().points[4],
+                                  shared_r.back().points[3]};
+    require(result.light_arms.size() == 1 && result.light_arms[0].arm_points == expected_arm,
+            "Big-activated points were discarded or reordered incorrectly");
+    const auto enabled_arm = make({shared_r.back()}, image, EnemyColor::RED, true);
     require(enabled_arm.boards.empty() && enabled_arm.light_arms.size() == 1 &&
-                enabled_arm.light_arms[0].pose.points == shared_r.back().points,
+                enabled_arm.light_arms[0].arm_points == expected_arm,
             "Board refinement changed big-activated raw arm points");
-    require(make_pose_detection({shared_r.back()}, image, auto_buff::EnemyColor::BLUE, false).light_arms.empty(),
+    require(make({shared_r.back()}, image, EnemyColor::BLUE, false).light_arms.empty(),
             "Big-activated color filtering failed");
     auto partial_arm        = shared_r.back();
     partial_arm.valid[0]    = false;
     partial_arm.points[0].x = std::numeric_limits<double>::quiet_NaN();
-    auto partial_detection  = make_pose_detection({partial_arm}, image, auto_buff::EnemyColor::RED, true);
+    auto partial_detection  = make({partial_arm}, image, EnemyColor::RED, true);
     require(partial_detection.light_arms.size() == 1 && partial_detection.boards.empty(),
             "Partial light-arm diagnostics were discarded or converted to a board");
     require(result.markers[0].color == auto_buff::EnemyColor::UNKNOWN, "YOLO R inherited the configured color filter");
@@ -89,30 +98,26 @@ void check_pose_decode()
             "YOLO R lost its observation flag or target score");
     require(result.boards[0].features_valid && cv::norm(result.boards[0].center - cv::Point2d(100, 100)) < 1e-6,
             "SZU board center is not the intersection of physical diagonals");
-    require(auto_buff::make_pose_detection(shared_r, image, auto_buff::EnemyColor::BLUE, false).boards.empty(),
-            "SZU ignored color switching");
+    require(make(shared_r, image, EnemyColor::BLUE, false).boards.empty(), "SZU ignored color switching");
     auto partial     = shared_r[0];
     partial.valid[0] = false;
-    require(auto_buff::make_pose_detection({partial}, image, auto_buff::EnemyColor::RED, false).boards.empty(),
+    require(make({partial}, image, EnemyColor::RED, false).boards.empty(),
             "SZU manufactured a raw center from incomplete points");
     auto small  = shared_r[0];
     small.state = 1;
-    auto active = auto_buff::make_pose_detection({small}, image, auto_buff::EnemyColor::RED, false);
-    require(active.boards.size() == 1 && !active.boards[0].features_valid &&
+    auto active = make({small}, image, EnemyColor::RED, false);
+    require(active.boards.size() == 1 && active.boards[0].features_valid &&
                 active.boards[0].appearance == auto_buff::Appearance::single_ring,
-            "SZU activated state became an initialization seed");
+            "SZU small activated state lost its valid four-point observation");
     auto mixed_classes = result;
     mixed_classes.boards.push_back(active.boards[0]);
-    mixed_classes.raw_poses = shared_r;
-    auto small_mode         = mixed_classes;
+    auto small_mode = mixed_classes;
     filter_rune_observations(small_mode, RuneMode::small, auto_buff::EnemyColor::RED);
-    require(small_mode.boards.size() == 3 && small_mode.light_arms.empty() &&
-                small_mode.raw_poses.size() == shared_r.size(),
-            "Small mode lost pending/ring observations or raw three-class diagnostics");
+    require(small_mode.boards.size() == 3 && small_mode.light_arms.empty(),
+            "Small mode lost pending/ring observations");
     auto big_mode = mixed_classes;
     filter_rune_observations(big_mode, RuneMode::big, auto_buff::EnemyColor::RED);
-    require(big_mode.boards.size() == 2 && big_mode.light_arms.size() == 1 &&
-                big_mode.raw_poses.size() == shared_r.size(),
+    require(big_mode.boards.size() == 2 && big_mode.light_arms.size() == 1,
             "Big mode lost coexisting pending/arm observations or retained the small ring");
     filter_rune_observations(mixed_classes, RuneMode::unknown, auto_buff::EnemyColor::RED);
     require(mixed_classes.boards.size() == 3 && mixed_classes.light_arms.size() == 1,
@@ -250,18 +255,18 @@ void check_yolo(bool run_model)
     }
     raw_pose.valid[0]        = false;
     raw_pose.point_scores[0] = .1;
-    require(make_pose_detection({raw_pose}, pattern, auto_buff::EnemyColor::RED, false).boards.empty(),
+    require(make_pose_detection({raw_pose}, pattern, false, yolo_timing).boards.empty(),
             "A low-score raw endpoint became usable without pixel evidence");
-    const auto pixel_full = make_pose_detection({raw_pose}, pattern, auto_buff::EnemyColor::RED, true);
+    const auto pixel_full = make_pose_detection({raw_pose}, pattern, true, yolo_timing);
     require(pixel_full.boards.size() == 1 && pixel_full.boards[0].features_valid &&
                 cv::norm(pixel_full.boards[0].center - true_center) < 1.8,
             "Semantic contour refinement failed to recover real endpoints with a low-score search prior");
-    const auto pixel_partial = make_pose_detection({raw_pose}, incomplete, auto_buff::EnemyColor::RED, true);
+    const auto pixel_partial = make_pose_detection({raw_pose}, incomplete, true, yolo_timing);
     require(pixel_partial.boards.size() == 1 && !pixel_partial.boards[0].features_valid &&
                 cv::norm(pixel_partial.boards[0].center - true_center) < 1.8,
             "A center-only pixel observation was discarded or allowed to seed PnP");
     raw_pose.points[2] = true_center;
-    require(make_pose_detection({raw_pose}, pattern, auto_buff::EnemyColor::RED, true).boards.empty(),
+    require(make_pose_detection({raw_pose}, pattern, true, yolo_timing).boards.empty(),
             "A contour enclosing R was accepted as a plate");
     // A real perspective projection, rather than affine ellipse scaling. Its ellipse center
     // is several pixels away from the physical center projection at the closer distance.
@@ -360,8 +365,10 @@ void check_yolo(bool run_model)
     {
         YAML::Node config;
         config["auto_buff"]["detect"]["yolo"] = YAML::Load(settings);
-        config["auto_buff"]["detect"]["common"]["color"] = config["auto_buff"]["detect"]["yolo"]["color"].as<std::string>("red");
-        config["auto_buff"]["detect"]["common"]["debug"] = config["auto_buff"]["detect"]["yolo"]["debug"].as<bool>(false);
+        config["auto_buff"]["detect"]["common"]["color"] =
+            config["auto_buff"]["detect"]["yolo"]["color"].as<std::string>("red");
+        config["auto_buff"]["detect"]["common"]["debug"] =
+            config["auto_buff"]["detect"]["yolo"]["debug"].as<bool>(false);
         config["auto_buff"]["detect"]["yolo"]["model"] = tool::utf8(local_model);
         std::ofstream(config_path) << config;
     };
@@ -385,7 +392,6 @@ void check_yolo(bool run_model)
     write_config("color: red\nfeature_points: rmcs_pixels");
     auto_buff::YoloDetector refined(YAML::LoadFile(config_path.string()), config_path.parent_path());
     const auto plain_result = tests::detect(refined, image, 0);
-    require(!plain_result.raw_poses.empty(), "Disabled debug discarded the original three-class points");
     require(!plain_result.boards.empty(), "Pixel refinement discarded every SZU reference observation");
     require(!tracy::IsProfilerStarted() && auto_buff::yolo_timing.yolo_ms == 0 &&
                 auto_buff::yolo_timing.refine_calls == 0,
@@ -394,7 +400,8 @@ void check_yolo(bool run_model)
     auto_buff::YoloDetector traced(YAML::LoadFile(config_path.string()), config_path.parent_path());
     const auto unstarted_result = tests::detect(traced, image, 0);
     require(!tracy::IsProfilerStarted() && auto_buff::yolo_timing.yolo_ms == 0 &&
-                auto_buff::yolo_timing.refine_calls == 0 && unstarted_result.boards.size() == plain_result.boards.size(),
+                auto_buff::yolo_timing.refine_calls == 0 &&
+                unstarted_result.boards.size() == plain_result.boards.size(),
             "Detector started Tracy or measured before the test initialized the client");
     auto_buff::start_tracy();
     const auto traced_result = tests::detect(traced, image, 0);
@@ -409,15 +416,13 @@ void check_yolo(bool run_model)
                     plain_result.boards[i].corners == traced_result.boards[i].corners,
                 "tracy_debug changed the refined geometry");
     tests::detect(refined, image, 0);
-    require(tracy::IsProfilerStarted() && auto_buff::yolo_timing.yolo_ms == 0 && auto_buff::yolo_timing.refine_calls == 0,
+    require(tracy::IsProfilerStarted() && auto_buff::yolo_timing.yolo_ms == 0 &&
+                auto_buff::yolo_timing.refine_calls == 0,
             "Started Tracy ignored the detector's disabled collection flag");
     write_config("color: red\nfeature_points: rmcs_pixels\ndebug: true");
     auto_buff::YoloDetector diagnostic(YAML::LoadFile(config_path.string()), config_path.parent_path());
     const auto snapshot = tests::detect(diagnostic, image, 0);
-    require(!snapshot.raw_poses.empty(), "Enabled debug lost raw five-point diagnostics");
-    const auto saved_points = snapshot.raw_poses.front().points;
     tests::detect(diagnostic, cv::Mat::zeros(image.size(), CV_8UC3), .01);
-    require(snapshot.raw_poses.front().points == saved_points, "Inference reused a diagnostic snapshot buffer");
     require(snapshot.boards.size() == plain_result.boards.size() &&
                 cv::norm(snapshot.boards.front().center - plain_result.boards.front().center) < 1e-4,
             "Raw debug diagnostics changed refined geometry");

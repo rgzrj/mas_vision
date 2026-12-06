@@ -111,7 +111,7 @@ python3 tools/check_pairs.py /path/to/session
 
 两个calibrate命令是主程序的标定入口，不启动armor/buff。内参标定窗口按s保存圆点板样本，q或ESC结束并求解（至少10组）；手眼标定按s保存板面与曝光姿态，c清空，q或ESC求解（至少3组）。关闭窗口同ESC，参数写回config/hikcamera.yaml。标定日志位于output/profiling。
 
-实机从固定auto_aim.yaml、auto_buff.yaml、hikcamera.yaml、serial_config.yaml装配。mode0/1为装甲板、2/3小符、4/5大符。两个算法线程长期存在，切模式不重载模型。相机只采一路海康；主程序不录视频，需要采集就运行独立record程序。
+实机从固定auto_aim.yaml、auto_buff.yaml、hikcamera.yaml、serial_config.yaml装配。mode0/1为装甲板、2/3小符、4/5大符。两套算法在唯一视觉线程中长期存在，切模式不重载模型；统一 Camera 工厂按 backend 选择海康或 USB；采集与重连由驱动管理。相机只采一路海康；主程序不录视频，需要采集就运行独立record程序。
 
 main只负责资源装配和生命周期，配置字段由模块内部读取。runtime仍保留在auto_buff.yaml：router读取运行时长和帧有效期，并将同一有效期随帧交给armor/buff线程。max_runtime_s大于0时，即使没有相机帧也会正常通知退出。
 

@@ -7,22 +7,22 @@
 
 namespace auto_aim
 {
-void ShootDebug::draw(const cv::Mat &bgr_img, const std::optional<Target> &target, const SendPacket &packet,
+void ShootDebug::draw(const cv::Mat &bgr_img, const std::optional<Target> &target, const AimResult &result,
                       const AimPoint &aim_point, const Eigen::Matrix3d &R_gimbal2world)
 {
     if (!enabled() || bgr_img.empty())
         return;
 
-    plot(packet);
+    plot(result);
     const double fps = update_fps();
     if (!rm_utils::Display::getInstance().image_due())
         return;
     const auto gimbal         = rm_utils::eulers(R_gimbal2world, 2, 1, 0);
     const double gimbal_yaw   = gimbal[0];
     const double gimbal_pitch = gimbal[1];
-    const float target_yaw    = packet.target_yaw;
-    const float target_pitch  = packet.target_pitch;
-    const auto fire           = packet.fire_advice;
+    const float target_yaw    = result.aim_yaw;
+    const float target_pitch  = result.aim_pitch;
+    const auto fire           = result.should_shoot;
 
     std::vector<rm_utils::DisplayText> texts;
     std::vector<rm_utils::DisplayPoint> points;
@@ -78,14 +78,14 @@ void ShootDebug::draw(const cv::Mat &bgr_img, const std::optional<Target> &targe
     show(bgr_img, texts, points, lines);
 }
 
-void ShootDebug::plot(const SendPacket &packet)
+void ShootDebug::plot(const AimResult &result)
 {
     auto &display = rm_utils::Display::getInstance();
     if (!display.values_enabled())
         return;
-    display.scalar("armor/shoot/angles/yaw_rad", packet.target_yaw);
-    display.scalar("armor/shoot/angles/pitch_rad", packet.target_pitch);
-    display.scalar("armor/shoot/state/fire", packet.fire_advice);
+    display.scalar("armor/shoot/angles/yaw_rad", result.aim_yaw);
+    display.scalar("armor/shoot/angles/pitch_rad", result.aim_pitch);
+    display.scalar("armor/shoot/state/fire", result.should_shoot);
 }
 
 void ShootDebug::clear()

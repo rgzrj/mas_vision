@@ -1,14 +1,16 @@
 #pragma once
 #include <Eigen/Core>
 #include <opencv2/core.hpp>
-#include <optional>
 #include <span>
 #include <vector>
 
-namespace rm_utils::util {
-// 输入已经位于 OpenCV 相机坐标系；此处只应用内参和畸变。
-std::vector<cv::Point2f> reproject_points(std::span<const cv::Point3f> points,
-                                        const cv::Mat &intrinsic, const cv::Mat &distortion);
-std::optional<cv::Point2d> reproject_point(const Eigen::Vector3d &point,
-                                        const cv::Mat &intrinsic, const cv::Mat &distortion);
+namespace rm_utils::util
+{
+
+// 输入点必须位于 OpenCV 相机坐标系；这里只应用相机内参和畸变，不判断可见性。
+std::vector<cv::Point2d> reproject_points(std::span<const cv::Point3d> points, const cv::Mat &camera_matrix,
+                                          const cv::Mat &distort_coeffs);
+cv::Point2d reproject_point(const Eigen::Vector3d &point, const cv::Mat &camera_matrix,
+                            const cv::Mat &distort_coeffs);
+
 } // namespace rm_utils::util

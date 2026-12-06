@@ -8,7 +8,8 @@
 #include <span>
 #include <vector>
 
-namespace auto_buff {
+namespace auto_buff
+{
 
 // track 持有当前滤波状态；pose 返回初始化解，predict 只外推状态副本。
 // 保留 RMCS 原字段，便于与上游对照公式、拟合结果和调试画面。
@@ -53,7 +54,7 @@ struct RuneState
      * @brief 取得当前首个有效待击板的空间瞄准点及方向前馈。
      * @return 未预热完成或无待击板时为空；保留 RMCS 的固定板位遍历顺序。
      */
-    auto get_aimpoints() const -> auto_buff::AimPoints;
+    auto get_aimpoints(rm_utils::Timestamp now) const -> auto_buff::AimPoints;
 };
 
 // 原始 EKF 后验快照，独立于 RuneState 中可能已替换为拟合值的角速度。
@@ -69,7 +70,7 @@ struct RunePose
 {
     Eigen::Vector3d center_in_world; // 符中心世界坐标，单位米。
     double face_yaw_in_world;        // 符面法线的世界系偏航，单位 rad。
-    double rotation_angle;       // 作为种子的符板转角，单位 rad。
+    double rotation_angle;           // 作为种子的符板转角，单位 rad。
     cv::Point2d icon_pixel;          // 被选中 R 的原图像素坐标。
     cv::Point2d seed_pixel;          // 被选中待击板的圆心，用于初始 EKF 校正。
 };
@@ -107,7 +108,7 @@ struct RuneConfig
     double noise_face_yaw       = 1e-5; // psi（符面偏航角）过程噪声，rad²
 
     double noise_observation = 20.0; // 观测噪声R对角元，像素²；二维像素(u,v)观测协方差
-    
+
     double gate_threshold = 13.816; // 匈牙利关联使用的平方马氏距离门限。
 
     double init_seed_mean_error = 10.0; // PnP 五个种子点的重投影 RMS 上限，像素。
@@ -118,12 +119,13 @@ struct RuneConfig
     double diverge_face_angle = 45.0; // 符面法线与世界原点到符中心方向的水平夹角上限，度。
 };
 
+/// 大符特征的数据关联结果载体，用来做「EKF 预测投影 ↔ 当前帧观测」的数据匹配
 struct RuneAssociation
 {
     struct Tracked
     {
-        int feature_id; // 0 为 R，1～5 为五个板位；不是检测数组下标。
-        cv::Point2d point;  // 原图像素坐标。
+        int feature_id;    // 0 为 R，1～5 为五个板位；不是检测数组下标。
+        cv::Point2d point; // 原图像素坐标。
     };
 
     std::vector<Tracked> matched;   // 本帧被接受的观测。

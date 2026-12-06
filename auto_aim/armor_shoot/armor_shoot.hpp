@@ -3,7 +3,6 @@
 
 #include "armor_target.hpp"
 #include "plotter.hpp"
-#include "hardware/serial/serial_types.hpp"
 #include "auto_aim/debug/visualize/shoot_debug.hpp"
 
 #include <Eigen/Dense>
@@ -35,6 +34,15 @@ struct AimPoint
     AimMode         mode;         ///< 使用的瞄准模式
 };
 
+// 自瞄领域结果；串口线包只在线程边界组装。
+struct AimResult
+{
+    bool found        = false;
+    float aim_yaw     = 0;
+    float aim_pitch   = 0;
+    bool should_shoot = false;
+};
+
 class ArmorShoot
 {
   public:
@@ -58,9 +66,9 @@ class ArmorShoot
      * @details 根据当前目标状态、时间戳和云台旋转，计算发射指令，
      *              包括 yaw、pitch 和发射建议。图像绘制由独立调试层负责
      */
-    SendPacket shoot(const std::optional<Target> &target, std::chrono::steady_clock::time_point timestamp,
-                     const Eigen::Matrix3d &R_gimbal2world, std::chrono::steady_clock::time_point processing_time,
-                     const cv::Mat &bgr_img = {});
+    AimResult shoot(const std::optional<Target> &target, std::chrono::steady_clock::time_point timestamp,
+                    const Eigen::Matrix3d &R_gimbal2world, std::chrono::steady_clock::time_point processing_time,
+                    const cv::Mat &bgr_img = {});
 
     AimPoint debug_aim_point{false, Eigen::Vector4d::Zero(), false, -1, AimMode::TRACK}; ///< 调试用的瞄准点信息
 
@@ -85,6 +93,7 @@ class ArmorShoot
     // 配置参数
     double yaw_offset_           = 0.0;        ///< yaw 偏移量（弧度）
     double pitch_offset_         = 0.0;        ///< pitch 偏移量（弧度）
+    double max_pitch_            = 40 /57.3;   ///< pitch 最大仰角 （弧度）
     double fire_delay_time_      = 0.02;       ///< 发弹延迟时间（秒）
     double yaw_tolerance_near_   = 2.0 / 57.3; ///< 3 m 内 yaw 发弹容差（rad）
     double yaw_tolerance_far_    = 1.0 / 57.3; ///< 3 m 外 yaw 发弹容差（rad）

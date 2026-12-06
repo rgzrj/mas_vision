@@ -3,10 +3,10 @@
 #include <Eigen/Geometry>
 #include <opencv2/core/types.hpp>
 
-#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
-#include <ranges>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -60,26 +60,15 @@ struct Board
     double geometry_support  = 0.0;   // 灯臂模型点中得到实测轮廓支持的比例。
 };
 
-// YOLO 解码后的单个候选；用于观测转换，也可保留为精修前的调试快照。
-struct PoseDetection
-{
-    // 五点协议中排除 R（索引 2）后的环绕点序为 top、left、bottom、right。
-    static constexpr std::array leaf_indices{0, 1, 4, 3};
-
-    int state    = 0;                     // 0 未激活、1 小符已激活、2 大符已激活。
-    double score = 0.0;                   // 三个状态分数中的最大值。
-    std::array<cv::Point2d, 5> points{};  // 原图坐标，点序为 top、left、R、right、bottom。
-    std::array<bool, 5> valid{};          // 点置信度达标，且坐标有限、位于原图范围内。
-    std::array<double, 5> point_scores{}; // 原始逐点分数，供调试；不改变模型协议。
-};
-
-// 类别 2 的激活灯臂观测，由 pose 重建对应板心。
+// 大符激活灯臂的后端无关二维观测；网络点序只在 YOLO 适配层解释。
 struct LightArm
 {
-    PoseDetection pose;
     EnemyColor color = EnemyColor::UNKNOWN;
-
-    std::vector<cv::Point> contour; // 实测灯臂轮廓；提取失败时为空，不覆盖网络关键点。
+    cv::Point2d r_hint;                     // 同一候选给出的 R 像素位置。
+    bool r_hint_valid = false;              // R 点是否可信
+    std::array<cv::Point2d, 4> arm_points;  // 灯臂上的四个提示点
+    std::array<bool, 4> arm_points_valid{}; // 灯臂点是否可信
+    std::vector<cv::Point> contour;         // 实测灯臂轮廓；提取失败时为空，不覆盖网络关键点。
 };
 
 // 供空间跟踪使用的符板观测，四端点在 PnP 时结合 R 重新排序。
@@ -115,62 +104,42 @@ struct AimPoint
     explicit AimPoint(const Eigen::Vector3d &point, bool valid = true) : position(point), valid(valid) {}
 };
 
-struct AimPoints : std::vector<AimPoint>
-{
-    using vector::vector;
-
-    // 从空间点构造默认有效的瞄准点，兼容 RMCS 接口。
-    explicit AimPoints(const std::vector<Eigen::Vector3d> &points)
-    {
-        vector::reserve(points.size());
-        for (const auto point : points)
-        {
-            vector::emplace_back(point);
-        }
-    }
-
-    auto same_valid(const AimPoints &o) const -> bool
-    {
-        if (vector::size() != o.size())
-        {
-            return false;
-        }
-
-        return std::ranges::all_of(std::views::zip(*this, o),
-                                   [](const auto &pair)
-                                   {
-                                       const auto &[p1, p2] = pair;
-                                       return p1.valid == p2.valid;
-                                   });
-    }
-
-    auto valid_indices() const
-    {
-        std::vector<std::size_t> result;
-        for (std::size_t i = 0; i < size(); ++i)
-        {
-            if ((*this)[i].valid)
-                result.push_back(i);
-        }
-
-        return result;
-    }
-};
+using AimPoints = std::vector<AimPoint>;
 
 constexpr auto kRuneGlobalRadius          = 0.7;  // 机构中心到符板中心的距离，米。
 constexpr auto kRuneBullseyeRadius        = 0.15; // 符板中心到十字端点的距离，米。
 constexpr auto kRuneIconProminentDistance = 0.1;  // R 标相对符板平面的突出距离，米。
 
-// 机构局部坐标系，以机构中心为原点，X 正方向指向背面，单位米。
+// 五个板位绕局部 +Z 法线等间隔转动；slot 范围为 [0,4]。
+inline auto rune_board_point(int slot, double angle) -> Eigen::Vector3d
+{
+    const auto alpha = angle + slot * 2.0 * std::numbers::pi / 5.0;
+    return {kRuneGlobalRadius * std::sin(alpha), -kRuneGlobalRadius * std::cos(alpha), 0.0};
+}
+
+// 零偏航时，局部右/下/背分别对应世界右/下/前；再绕世界 +Z 应用符面偏航。
+inline auto rune_face_to_world(double face_yaw) -> Eigen::Matrix3d
+{
+    Eigen::Matrix3d zero;
+    // clang-format off
+    zero << 0,  0, 1,
+           -1,  0, 0,
+            0, -1, 0;
+    // clang-format on
+    return Eigen::AngleAxisd(face_yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix() * zero;
+}
+
+// 符面局部坐标沿用 OpenCV 轴序：X 向右、Y 向下、Z 沿法线指向背面，单位米。
 struct RunePagePoints
 {
-    inline static const Eigen::Vector3d kIcon{-kRuneIconProminentDistance, 0.0, 0.0};
-    inline static const Eigen::Vector3d kT{0.0, 0.0, kRuneGlobalRadius + kRuneBullseyeRadius};
-    inline static const Eigen::Vector3d kL{0.0, +kRuneBullseyeRadius, kRuneGlobalRadius};
-    inline static const Eigen::Vector3d kB{0.0, 0.0, kRuneGlobalRadius - kRuneBullseyeRadius};
-    inline static const Eigen::Vector3d kR{0.0, -kRuneBullseyeRadius, kRuneGlobalRadius};
+    inline static const Eigen::Vector3d kIcon{0.0, 0.0, -kRuneIconProminentDistance};
+    inline static const Eigen::Vector3d kT{0.0, -kRuneGlobalRadius - kRuneBullseyeRadius, 0.0};
+    inline static const Eigen::Vector3d kL{-kRuneBullseyeRadius, -kRuneGlobalRadius, 0.0};
+    inline static const Eigen::Vector3d kB{0.0, -kRuneGlobalRadius + kRuneBullseyeRadius, 0.0};
+    inline static const Eigen::Vector3d kR{+kRuneBullseyeRadius, -kRuneGlobalRadius, 0.0};
 
     inline static const std::array kPoints{kIcon, kT, kL, kB, kR};
 };
+
 
 } // namespace auto_buff

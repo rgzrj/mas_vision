@@ -53,6 +53,8 @@ struct RuneShooter::Impl
             throw std::runtime_error("shoot.gravity must be finite and positive");
         if (!std::isfinite(config.offset_yaw) || !std::isfinite(config.offset_pitch))
             throw std::runtime_error("shoot angle offsets must be finite");
+        if (!std::isfinite(config.max_pitch) || config.max_pitch <= 0.0 || config.max_pitch > 90.0)
+            throw std::runtime_error("shoot.max_pitch must be in (0, 90] degrees");
         if (!std::isfinite(config.rune_idle_duration) || config.rune_idle_duration <= 0.0 ||
             !std::isfinite(config.rune_shoot_duration) || config.rune_shoot_duration <= 0.0)
             throw std::runtime_error("shoot rune durations must be finite and positive");
@@ -95,8 +97,9 @@ struct RuneShooter::Impl
         const auto direction        = track.center_in_world();
         const auto distance         = direction.norm();
         const auto initial_fly_time = distance / config.bullet_speed;
+        
         // track_timestamp 是曝光时刻，state.timestamp 是解算时刻；两者之差是处理延迟。
-        const auto stale_time  = std::chrono::duration<double>(state.timestamp - track_timestamp).count();
+        const auto stale_time  = std::max(0.0, std::chrono::duration<double>(state.timestamp - track_timestamp).count());
         const auto fixed_delay = config.fire_delay_time + stale_time;
 
         // 原版先以中心距离估算飞行时间，用该时刻的首个待击符板决定攻击/空闲状态。
@@ -105,7 +108,7 @@ struct RuneShooter::Impl
         {
             auto future = track;
             future.transition(initial_fly_time + fixed_delay);
-            selected = !future.get_aimpoints().valid_indices().empty();
+            selected = !future.get_aimpoints(state.timestamp).empty();
             if (selected)
                 idle = in_idle_phase();
         }
@@ -127,7 +130,7 @@ struct RuneShooter::Impl
             future.transition(fly_time + fixed_delay);
             center = future.center_in_world();
 
-            const auto aimpoints = future.get_aimpoints();
+            const auto aimpoints = future.get_aimpoints(state.timestamp);
             if (selected && !aimpoints.empty())
             {
                 target_point = aimpoints.front();
@@ -198,8 +201,7 @@ RuneShooter::~RuneShooter() noexcept = default;
 
 auto RuneShooter::update(State state) -> void
 {
-    pimpl->state                 = state;
-    rm_utils::playback_timestamp = state.timestamp;
+    pimpl->state = state;
 }
 
 auto RuneShooter::aim(const RuneState &track, rm_utils::Timestamp track_timestamp) -> std::optional<Aimed>

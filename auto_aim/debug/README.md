@@ -1,6 +1,6 @@
 # 装甲板调试
 
-`ArmorDebug` 管理装甲板调试窗口布局和实机单帧提交。`ArmorDebugBase` 为四个绘制子类提供开关、窗口名、FPS 统计和图元提交。各算法在内部调用对应子类的 `draw()`。
+`ArmorDebug` 管理装甲板调试窗口布局和实机单帧提交。`ArmorDebugBase` 为四个绘制子类提供开关、窗口名、FPS 统计和图元提交。检测计算与绘制分离，由调用方在帧结算时显式调用 `ArmorDetector::draw()`；跟踪与火控仍在内部调用对应调试子类的 `draw()`。
 
 | 文件 | 持有者 | 作用 |
 |---|---|---|
@@ -32,9 +32,7 @@
 
 ## 状态失效与曲线
 
-`ArmorDebug::unavailable()` 只用当前底图和状态文字替换旧叠图。缺姿态时保留检测图；模式未启用时可以一并清理检测图。
-
-曲线由对应子类负责，调用方根据已开启的窗口决定是否清理：
+`ArmorDebug::unavailable()` 用当前底图和状态文字替换旧叠图，并按已开启的窗口清理曲线。缺姿态时保留检测图；模式未启用时可以一并清理检测图：
 
 - `DetectDebug::clear()`：装甲板、灯条计数归零。
 - `TrackDebug::clear()`：有效标志归零，11 维状态和协方差对角线写入 NaN，避免沿用旧值。
@@ -42,7 +40,7 @@
 
 ## 回放与 Plotter
 
-回放调用同一套生产算法。`playback.display=false` 关闭算法的图像调试，Plotter 开关保持独立。回放结果结构位于 `apps/replay/armor_process.hpp`，不进入实机链路；火控直接返回公共 `SendPacket`，串口仍发送包含 found 的 13 字节帧。
+回放调用同一套生产算法。`playback.display=false` 关闭算法的图像调试，Plotter 开关保持独立。回放结果结构位于 `apps/replay/armor_process.hpp`，不进入实机链路；火控返回领域结果 `AimResult`，实机线程再组装包含 found 的 13 字节串口帧。
 
 `armor_track.plotter_enable` 和 `armor_shoot.plotter_enable` 在生产算法中控制 UDP Plotter。track 仅输出手眼标定数据，shoot 保留原有输出。handeye 数据包含原始四角点与同帧 `R_gimbal2world`，不以 EKF 进入 tracking 为条件；图像 debug 全关仍可采集，缺姿态时不生成标定样本。
 

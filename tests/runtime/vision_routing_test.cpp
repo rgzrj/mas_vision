@@ -1,4 +1,5 @@
-#include "threads/vision_router/vision_command.hpp"
+#include "runtime/command/vision_command.hpp"
+
 #include <atomic>
 #include <iostream>
 #include <thread>
@@ -10,17 +11,16 @@ int main()
     {
         const auto require = [](bool value, const char *message)
         {
-            if (!value)
-                throw std::runtime_error(message);
+            if (!value) throw std::runtime_error(message);
         };
         using namespace std::chrono_literals;
-        using threads::VisionCommand;
+        using runtime::VisionCommand;
         VisionCommand commands;
         commands.update({SMALL_RUNE_RED, commands.state().epoch + 1});
         const auto old = commands.state();
         require(commands.submit(old, VisionCommand::Clock::now(), 100ms, {true, .1f, .2f, 1}), "Valid result rejected");
         std::atomic<bool> switched{false}, accepted{true};
-        std::thread delayed(
+        std::thread       delayed(
             [&]
             {
                 while (!switched.load())
@@ -54,17 +54,20 @@ int main()
         require(!commands.submit(current, VisionCommand::Clock::now() - 101ms, 100ms, {true, 1, 1, 1}),
                 "Stale frame accepted");
         require(!commands.submit(current, VisionCommand::Clock::now() + 1s, 100ms, {}), "Future timestamp accepted");
+        const auto last_angles = commands.packet(VisionCommand::Clock::now());
         require(commands.submit(current, VisionCommand::Clock::now(), 100ms, {false, 0, 0, 1}),
                 "No-target result rejected");
-        require(!commands.packet(VisionCommand::Clock::now()).fire_advice, "No-target result retained fire");
+        const auto no_target = commands.packet(VisionCommand::Clock::now());
+        require(!no_target.found && !no_target.fire_advice && no_target.target_yaw == last_angles.target_yaw &&
+                    no_target.target_pitch == last_angles.target_pitch,
+                "No-target result changed the last angles or retained fire");
 
         require(commands.submit(current, VisionCommand::Clock::now(), 1s, {true, .25f, -.5f, 1}),
                 "Could not seed command before pose loss");
         const auto no_pose = commands.packet(VisionCommand::Clock::now(), false);
         require(!no_pose.found && !no_pose.fire_advice && no_pose.target_yaw == .25f && no_pose.target_pitch == -.5f,
                 "Pose loss retained firing or changed the last angles");
-        require(!commands.packet(VisionCommand::Clock::now(), true).found,
-                "Pose recovery revived an invalid command");
+        require(!commands.packet(VisionCommand::Clock::now(), true).found, "Pose recovery revived an invalid command");
 
         const auto before_reconnect = commands.state();
         commands.update({before_reconnect.mode, before_reconnect.epoch + 1});

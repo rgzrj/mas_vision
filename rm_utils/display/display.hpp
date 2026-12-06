@@ -1,7 +1,9 @@
 #pragma once
 
 #include <opencv2/core.hpp>
+#include <chrono>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <filesystem>
 #include <memory>
@@ -9,6 +11,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tool
@@ -72,6 +75,49 @@ class Display
     static constexpr double kImageFps    = 60; // Rerun 图像提交上限。
     static constexpr double kSdlImageFps = 30; // SDL 图像提交上限。
 
+    // 单帧提交事务：正常离开作用域发布 SDL 帧，异常展开时丢弃 SDL 暂存帧。
+    class Frame
+    {
+      public:
+        Frame() = default;
+        Frame(Frame &&other) noexcept
+            : display_(std::exchange(other.display_, nullptr)), lock_(std::move(other.lock_)),
+              uncaught_(other.uncaught_)
+        {
+        }
+        Frame &operator=(Frame &&)      = delete;
+        Frame(const Frame &)            = delete;
+        Frame &operator=(const Frame &) = delete;
+
+        ~Frame() noexcept
+        {
+            if (!display_)
+                return;
+            try
+            {
+                if (std::uncaught_exceptions() == uncaught_)
+                    display_->end_frame();
+                else
+                    display_->cancel_frame();
+            }
+            catch (...)
+            {
+            }
+        }
+
+      private:
+        friend class Display;
+        Frame(Display &display, double seconds)
+            : display_(&display), lock_(display.frame_mutex_), uncaught_(std::uncaught_exceptions())
+        {
+            display_->set_time(seconds);
+        }
+
+        Display *display_ = nullptr;
+        std::unique_lock<std::mutex> lock_;
+        int uncaught_ = 0;
+    };
+
     static Display &getInstance();
     Display(const Display &)            = delete;
     Display &operator=(const Display &) = delete;
@@ -109,16 +155,14 @@ class Display
     void select_layout(const std::string &name);
     void layout(const std::vector<DisplayView> &views, std::span<const unsigned char> blueprint = {});
 
-    // 帧提交：持 frame_mutex → set_time → 查询采样并提交 → end_frame。
-    std::mutex &frame_mutex()
+    [[nodiscard]] Frame begin_frame(double seconds)
     {
-        return frame_mutex_;
+        return Frame(*this, seconds);
     }
-
-    /**
-     * @brief 设置曝光/媒体时间，单位秒；多个领域须使用同帧时间。
-     */
-    void set_time(double seconds);
+    [[nodiscard]] Frame begin_frame(std::chrono::steady_clock::time_point timestamp)
+    {
+        return begin_frame(std::chrono::duration<double>(timestamp.time_since_epoch()).count());
+    }
 
     /**
      * @brief 提交前查询是否需要复制图像，不推进显示时钟。
@@ -132,11 +176,6 @@ class Display
      * @brief 只有 Rerun 接收数值，SDL 可跳过曲线整理。
      */
     bool values_enabled() const;
-    /**
-     * @brief SDL 发布最新一组图像；Rerun 无需此操作。
-     */
-    void end_frame();
-
     /**
      * @brief 提交图像和图元；调用方不得覆盖仍由后端持有的图像存储。
      * @note SDL 按 width 等比显示，height 仅保留兼容；Rerun 使用原图。
@@ -156,6 +195,9 @@ class Display
   private:
     Display();
     void update_layout(); // 同步布局变更，后端仍只由主线程创建。
+    void set_time(double seconds);
+    void end_frame();
+    void cancel_frame();
 
     struct Impl;
     std::unique_ptr<Impl> impl_;

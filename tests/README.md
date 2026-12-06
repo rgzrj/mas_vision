@@ -6,8 +6,8 @@
 |---|---|
 | auto_aim/ | 装甲板检测、位姿、业务绘制与自瞄回放 |
 | auto_buff/ | 传统/YOLO 检测、推理队列、位姿、跟踪、预测、火控和调试输出 |
-| hardware/ | 包布局、CRC、串口状态和帧池 |
-| threads/ | 路由、模式切换、指令与帧有效期和进程级 OpenCV 线程设置 |
+| hardware/ | 包布局、CRC、姿态插值、串口状态、相机工厂和最新帧单槽 |
+| runtime/ | 单视觉调度、旧在途请求收取、模式切换、指令与帧有效期和进程级 OpenCV 线程设置 |
 | rm_utils/display/ | 显示生命周期、图元、事件、RRD 曲线清理与读回 |
 | rm_utils/io/ | 帧元数据格式与错误输入 |
 | rm_utils/plotter_test.cpp | UDP 数据发送与错误恢复 |
@@ -37,4 +37,4 @@ Rerun 的 C++ 程序生成 RRD，Python 脚本读回并检查有限值、NaN/Inf
 
 固定图片为 data/img/input.png 和 szu_reference.jpg，检测示例配置为 auto_buff/yolo_pose.yaml。人工图片／视频预览使用 `buff_preview config.yaml`，`buff_detect_test` 只运行固定输入自检。
 
-测试构建仍需要工程的 Linux 依赖。测试按模块访问模型和显示后端，硬件逻辑回归使用内存传输，真实相机和串口诊断由 tools 入口执行。默认超时 60 秒，router_runtime_test 为 10 秒，Plotter 端口不可用时按 77 跳过。临时目录由测试清理，历史 tests/output 材料保留。
+测试构建仍需要工程的 Linux 依赖。测试按模块访问模型和显示后端，硬件逻辑回归使用内存传输，真实相机和串口诊断由 tools 入口执行。默认超时 60 秒，vision_runtime_test 为 20 秒，Plotter 端口不可用时按 77 跳过。临时目录由测试清理，历史 tests/output 材料保留。

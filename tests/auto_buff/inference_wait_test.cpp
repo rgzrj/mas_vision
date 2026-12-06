@@ -6,9 +6,10 @@
 namespace
 {
 std::array<bool, 2> completed{};
-bool expired     = false;
-bool start_error = false;
-bool query_error = false;
+bool                expired     = false;
+bool                start_error = false;
+bool                query_error = false;
+bool                input_error = false;
 
 template <class Work> void must_fail(Work work, const std::string &message)
 {
@@ -31,30 +32,30 @@ namespace auto_buff
 struct Inference::Runtime
 {
     std::array<std::vector<float>, 2> inputs{std::vector<float>(3 * 480 * 640), std::vector<float>(3 * 480 * 640)};
-    std::array<float, 1> result{};
+    std::array<float, 1>              result{};
 };
 
 Inference::Inference(const YAML::Node &, const std::filesystem::path &) : runtime_(std::make_unique<Runtime>())
 {
-    capacity_ = 2;
+    capacity_     = 2;
+    input_width_  = 640;
+    input_height_ = 480;
 }
 Inference::~Inference() = default;
 
 float *Inference::input(std::size_t index)
 {
+    if (input_error) throw std::runtime_error("Simulated input tensor failure");
     return runtime_->inputs[index].data();
 }
 void Inference::start(std::size_t index)
 {
-    if (start_error)
-        throw std::runtime_error("Simulated start failure");
-    if (expired)
-        slots_[index].submitted -= std::chrono::seconds(6);
+    if (start_error) throw std::runtime_error("Simulated start failure");
+    if (expired) slots_[index].submitted -= std::chrono::seconds(6);
 }
 bool Inference::ready(std::size_t index)
 {
-    if (query_error)
-        throw std::runtime_error("Simulated query failure");
+    if (query_error) throw std::runtime_error("Simulated query failure");
     return completed[index];
 }
 std::span<const float> Inference::output(std::size_t)
@@ -70,11 +71,13 @@ int main()
         []
         {
             using namespace auto_buff;
-            const cv::Mat image(480, 640, CV_8UC3, cv::Scalar());
+            const cv::Mat    image(480, 640, CV_8UC3, cv::Scalar());
             const YAML::Node settings;
-            Inference inference(settings, {});
+            Inference        inference(settings, {});
             tests::require(!inference.front(), "Empty inference returned a slot");
             tests::require(inference.submit(image, 1, RuneMode::small, EnemyColor::RED), "First slot rejected");
+            // 普通输入异常不能停用推理，也不能破坏已有在途请求。
+            must_fail([&] { inference.submit({}, 9, RuneMode::small, EnemyColor::RED); }, "BGR image");
             tests::require(inference.submit(image, 2, RuneMode::big, EnemyColor::BLUE), "Second slot rejected");
             tests::require(!inference.submit({}, 3, RuneMode::unknown, EnemyColor::RED), "Full ring consumed input");
             completed[1] = true;
@@ -106,5 +109,12 @@ int main()
             must_fail([&] { failed_query.front(); }, "query failure");
             query_error = false;
             must_fail([&] { failed_query.front(); }, "unavailable");
+
+            Inference failed_input(settings, {});
+            failed_input.submit(image, 1, RuneMode::small, EnemyColor::RED);
+            input_error = true;
+            must_fail([&] { failed_input.submit(image, 2, RuneMode::big, EnemyColor::BLUE); }, "input tensor failure");
+            input_error = false;
+            must_fail([&] { failed_input.front(); }, "unavailable");
         });
 }

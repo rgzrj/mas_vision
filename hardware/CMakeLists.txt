@@ -6,6 +6,10 @@ add_subdirectory(hikcamera)
 add_subdirectory(usbcamera)
 add_subdirectory(serial)
 
+add_library(camera STATIC camera/camera.cpp)
+vision_target_options(camera)
+target_link_libraries(camera PUBLIC hardware_common PRIVATE hikcamera usbcamera ${BUFF_YAML_TARGET})
+
 # 只聚合链接关系，已有调用方仍可一次引入全部硬件。
 add_library(buff_hardware INTERFACE)
-target_link_libraries(buff_hardware INTERFACE hardware_common hikcamera usbcamera serial)
+target_link_libraries(buff_hardware INTERFACE hardware_common camera serial)

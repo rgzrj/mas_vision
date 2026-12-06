@@ -33,14 +33,22 @@ Inference::Inference(const YAML::Node &settings, const std::filesystem::path &re
     const auto model_path = (resource_dir / settings["model"].as<std::string>()).string();
     const auto model      = runtime_->core.read_model(model_path);
 
-    // INT8 模型仍使用 FP32 接口，仅接受三类五点协议。
+    // INT8 模型仍使用 FP32 接口；输入尺寸和候选数由模型静态形状决定。
     if (model->inputs().size() != 1 || model->outputs().size() != 1 ||
-        model->input().get_element_type() != ov::element::f32 ||
-        model->output().get_element_type() != ov::element::f32 ||
-        model->input().get_shape() != ov::Shape{1, 3, kInputHeight, kInputWidth})
-        throw std::runtime_error("Expected FP32 pose I/O and input [1,3,480,640]");
-    if (model->output().get_shape() != ov::Shape{1, kPoseChannels, 6300})
-        throw std::runtime_error("Expected SZU-compatible pose output [1,18,6300]");
+        model->input().get_element_type() != ov::element::f32 || model->output().get_element_type() != ov::element::f32)
+        throw std::runtime_error("Expected one FP32 input and one FP32 output");
+
+    const auto input_shape  = model->input().get_shape();
+    const auto output_shape = model->output().get_shape();
+    if (input_shape.size() != 4 || input_shape[0] != 1 || input_shape[1] != 3 || input_shape[2] == 0 ||
+        input_shape[3] == 0 || output_shape.size() != 3 || output_shape[0] != 1 || output_shape[1] != kPoseChannels ||
+        output_shape[2] == 0)
+        throw std::runtime_error("Expected static pose I/O [1,3,H,W] -> [1,18,N]");
+
+    input_height_ = static_cast<int>(input_shape[2]);
+    input_width_  = static_cast<int>(input_shape[3]);
+    input_count_  = 3 * input_shape[2] * input_shape[3];
+    output_count_ = kPoseChannels * output_shape[2];
 
     if (runtime_->gpu)
     {
@@ -62,14 +70,21 @@ Inference::Inference(const YAML::Node &settings, const std::filesystem::path &re
     for (std::size_t i = 0; i < capacity_; ++i)
         runtime_->requests[i] = runtime_->network.create_infer_request();
 
-    MAS_LOG_INFO("YOLO OpenVINO: model={}, device={}, requests={}, io=FP32 [1,3,480,640] -> [1,18,6300]", model_path,
-                 device, capacity_);
+    MAS_LOG_INFO("YOLO OpenVINO: model={}, device={}, requests={}, io=FP32 [1,3,{},{}] -> [1,18,{}]", model_path,
+                 device, capacity_, input_height_, input_width_, output_shape[2]);
     MAS_LOG_INFO("YOLO: opencv_threads={}, streams={}, reuse_buffers={}", cv::getNumThreads(),
                  static_cast<int>(runtime_->network.get_property(ov::num_streams)), reuse_buffers_);
 }
 
 Inference::~Inference()
 {
+    if (failed_)
+    {
+        // 设备状态不确定，保留请求及其张量至进程退出，避免析构无限等待。
+        (void)runtime_.release();
+        return;
+    }
+
     // 原图与张量必须存活到在途请求结束。
     for (std::size_t i = 0; i < pending_; ++i)
     {

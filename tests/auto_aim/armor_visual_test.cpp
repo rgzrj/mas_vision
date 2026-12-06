@@ -86,6 +86,7 @@ void Display::scalar(const std::string &path, double value)
     ++scalar_calls;
 }
 void Display::end_frame() {}
+void Display::cancel_frame() {}
 void Display::display_add(const std::string &name, const cv::Mat &, const std::vector<DisplayText> &texts,
                           const std::vector<DisplayPoint> &points, const std::vector<DisplayLine> &lines, int, int)
 {
@@ -252,6 +253,7 @@ int main()
             panels.clear();
             require(ArmorDebug::enabled_views(config) == 0, "Disabled YAML flags enabled a view");
             auto empty        = detector.ArmorDetect(image);
+            detector.draw(image);
             const auto absent = tracker.track(empty, time + std::chrono::milliseconds(20), image);
             shooter.shoot(absent, time, Eigen::Matrix3d::Identity(), time, image);
             require(panels.empty(), "Disabled module debug generated a panel");
@@ -268,17 +270,19 @@ int main()
             require(mask == 15 && views.size() == 4, "YAML layout lost a requested view");
             panels.clear();
             empty             = on_detector.ArmorDetect(image);
+            on_detector.draw(image);
             const auto target = on_tracker.track(empty, time, image);
             const auto packet = on_shooter.shoot(target, time, Eigen::Matrix3d::Identity(), time, image);
-            static_assert(std::is_same_v<std::remove_cv_t<decltype(packet)>, SendPacket>);
+            static_assert(std::is_same_v<std::remove_cv_t<decltype(packet)>, AimResult>);
             require(panels.size() == 4 && text_contains(panels[0], "Armors: 0") &&
                         text_contains(panels.back(), "No Target"),
-                    "Internal direct debug did not draw each stage");
+                    "Explicit detector drawing and internal track/shoot drawing did not draw each stage");
             panels.clear();
             on_detector.disable_debug();
             on_tracker.disable_debug();
             on_shooter.disable_debug();
             empty = on_detector.ArmorDetect(image);
+            on_detector.draw(image);
             on_tracker.track(empty, time, image);
             on_shooter.shoot({}, time, Eigen::Matrix3d::Identity(), time, image);
             require(panels.empty(), "Replay display=false failed to suppress direct module drawing");
@@ -288,17 +292,15 @@ int main()
             ArmorDebug::unavailable(image, mask, "Pose unavailable");
             require(panels.size() == 3 && text_contains(panels.back(), "Pose unavailable"),
                     "Missing pose retained old panels");
-            require(scalar_calls == before_status, "Base status display modified derived curve data");
-            TrackDebug::clear();
-            ShootDebug::clear();
+            require(scalar_calls > before_status, "Unavailable state did not clear derived curve data");
             require(series.at("armor/track/valid") == 0 && std::isnan(series.at("armor/track/position/x_m")) &&
                         std::isnan(series.at("armor/track/covariance/0")),
-                    "Track clear retained old model curves");
+                    "Unavailable state retained old track curves");
             require(series.at("armor/shoot/angles/yaw_rad") == 0 && series.at("armor/shoot/angles/pitch_rad") == 0 &&
                         series.at("armor/shoot/state/fire") == 0,
-                    "Shoot clear retained old aim or fire state");
+                    "Unavailable state retained old aim or fire state");
             detect_view.draw(image, armors, lights);
-            DetectDebug::clear();
+            ArmorDebug::unavailable({}, mask, "mode_inactive", true);
             require(series.at("armor/detect/count/armors") == 0 && series.at("armor/detect/count/lights") == 0,
                     "Inactive mode retained old detector counts");
             panels.clear();
@@ -314,6 +316,7 @@ int main()
                 ring.appearance = auto_buff::Appearance::single_ring;
                 result.boards.push_back(ring);
                 const auto detection = tests::detect(detector, image, 2, auto_buff::RuneMode::big);
+                detector.draw(detection);
                 require(detection.boards.empty() && panels.size() == 1 && text_contains(panels.front(), "boards=0"),
                         "Detector drew before mode filtering");
                 require(std::count_if(panels.front().texts.begin(), panels.front().texts.end(),
@@ -335,7 +338,8 @@ int main()
                 detector.disable_debug();
                 rune.disable_debug();
                 fire.disable_debug();
-                tests::detect(detector, image, 3);
+                const auto disabled_detection = tests::detect(detector, image, 3);
+                detector.draw(disabled_detection);
                 rune.update(detection, 3, image);
                 fire.shoot(track, image);
                 require(panels.size() == count, "Disabled module debug still drew a frame");
@@ -352,8 +356,7 @@ int main()
             overlay.predicted[0].feature_id = 2;
             track_view.draw(overlay, image);
             require(panels.back().lines.empty(), "Duplicate feature IDs produced a misleading polygon");
-            auto_buff::TrackDebug::clear();
-                auto_buff::ShootDebug::clear();
+            auto_buff::BuffDebug::unavailable({}, 6, "mode_inactive");
                 require(series.at("track/ready") == 0 && std::isnan(series.at("track/ekf/x_m")) &&
                             series.at("shoot/should_shoot") == 0 && std::isnan(series.at("shoot/yaw_rad")),
                         "Invalid buff state retained old curves or firing advice");

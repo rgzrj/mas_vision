@@ -33,9 +33,10 @@ int main()
             display.register_layout("armor", {{"HikCamera", 0}});
             display.poll();
             require(SDL_WasInit(SDL_INIT_VIDEO) != 0, "Registered view did not start the configured backend");
-            display.set_time(1);
-            display.display_add("HikCamera", cv::Mat::zeros(40, 60, CV_8UC3));
-            display.end_frame();
+            {
+                const auto frame = display.begin_frame(1);
+                display.display_add("HikCamera", cv::Mat::zeros(40, 60, CV_8UC3));
+            }
             display.poll();
             int windows = 0;
             for (Uint32 i = 1; i <= 16; ++i)
@@ -55,11 +56,15 @@ int main()
             display.start(false, recording.string(), {}, "rerun");
             require(display.values_enabled() && SDL_WasInit(SDL_INIT_VIDEO) == 0,
                     "Rerun initialized SDL or disabled numeric recording");
-            display.set_time(0);
-            display.scalar("test/value", 1);
-            display.set_time(.001);
-            require(!display.image_due() && display.values_enabled(), "Rerun sampled out numeric records");
-            display.scalar("test/value", 2);
+            {
+                const auto frame = display.begin_frame(0);
+                display.scalar("test/value", 1);
+            }
+            {
+                const auto frame = display.begin_frame(.001);
+                require(!display.image_due() && display.values_enabled(), "Rerun sampled out numeric records");
+                display.scalar("test/value", 2);
+            }
             display.shutdown();
             require(std::filesystem::is_regular_file(recording) && std::filesystem::file_size(recording) > 0 &&
                         !display.values_enabled() && !display.image_due(),

@@ -2,13 +2,29 @@
 
 #include "../../buff_detector.hpp"
 
+#include <array>
 #include <span>
 
 namespace auto_buff
 {
 
+struct YoloTiming;
+
 // 唯一模型协议：0 未激活、1 小符已激活、2 大符已激活；五点为 top、left、R、right、bottom。
 inline constexpr std::size_t kPoseChannels = 18; // 三类分数与五组 (x, y, score)。
+
+// YOLO 私有三类五点协议；公共检测结果只保留转换后的语义观测。
+struct PoseDetection
+{
+    // 排除 R（索引 2）后，统一映射为上、左、下、右。
+    static constexpr std::array leaf_indices{0, 1, 4, 3};
+
+    int state    = 0;
+    double score = 0.0;
+    std::array<cv::Point2d, 5> points{};
+    std::array<bool, 5> valid{};
+    std::array<double, 5> point_scores{};
+};
 
 // 不同状态的四点对应不同结构：待击板端部、小符圆环或大符灯臂。
 // 只有待击板四端点能直接使用当前的靶板物理尺寸进行 PnP。
@@ -33,12 +49,11 @@ std::vector<PoseDetection> decode_pose_output(std::span<const float> data, std::
  * @brief 将解码后的五点转换为公共 R/符板观测，执行原图判色及可选像素精修。
  * @param poses decode_pose_output 返回的候选；点位与有效性均以原图为准。
  * @param image 对应的原始 BGR 图像，用于局部判色和几何精修。
- * @param color 符板颜色筛选条件：RED 或 BLUE；不筛选无色 R 候选。
  * @param refine 是否启用局部像素精修；精修失败时保留已有的有效原始几何。
  * @param profiling 是否在当前算法线程采集精修耗时；调用方须已确认 Tracy 客户端启动。
  * @return R、有效符板和独立的大符激活灯臂观测；灯臂保留原始点及单独提取的轮廓。
  */
-BuffDetector::Detection make_pose_detection(const std::vector<PoseDetection> &poses, const cv::Mat &image, EnemyColor color,
-                              bool refine, bool profiling = false);
+BuffDetector::Detection make_pose_detection(const std::vector<PoseDetection> &poses, const cv::Mat &image, bool refine,
+                                            YoloTiming &timing, bool profiling = false);
 
 } // namespace auto_buff

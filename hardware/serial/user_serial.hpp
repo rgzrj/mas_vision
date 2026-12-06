@@ -5,7 +5,6 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
-#include <deque>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -15,6 +14,7 @@
 #include "SPSCQueue.h"
 #include "serial.h"
 #include "serial_types.hpp"
+#include "pose_history.hpp"
 
 class UserSerial
 {
@@ -52,12 +52,14 @@ class UserSerial
      * @brief 重新连接串口
      */
     void reconnect();
-    /*
-     * @brief 获取指定时间点的四元数
-     * @param t 时间点
-     * @return Eigen::Quaterniond 四元数
-     */
-    Eigen::Quaterniond q(std::chrono::steady_clock::time_point t);
+    struct PoseSnapshot
+    {
+        std::optional<QuaternionWithTimestamp> sample;
+        VisionState state;
+        std::chrono::steady_clock::time_point valid_from{};
+        bool valid = false; // 取快照时检查连接和接收年龄。
+    };
+    PoseSnapshot latestPose() const;
 
     /**
      * @brief 检查四元数数据是否有效（未超时）
@@ -81,12 +83,17 @@ class UserSerial
         std::lock_guard lock(state_mutex_);
         return state_;
     }
-    // 仅 router 或独立录制器调用；不能由两个算法线程消费。
-    void pollPose();
-    std::optional<Eigen::Quaterniond> poseAt(std::chrono::steady_clock::time_point t);
-    std::optional<Eigen::Quaterniond> awaitPose(std::chrono::steady_clock::time_point t);
+    // 以下接口仅供一个姿态消费者调用；history 由调用方独占，串口不保存其引用。
+    void pollPose(hardware::PoseHistory &history);
+    std::optional<Eigen::Quaterniond> poseAt(hardware::PoseHistory &history, std::chrono::steady_clock::time_point t);
+    // 录制、标定等同步入口最多等待后点 5ms；视觉主环使用非阻塞 poseAt。
+    std::optional<Eigen::Quaterniond> awaitPose(hardware::PoseHistory &history,
+                                                std::chrono::steady_clock::time_point t);
 
-    bool hasReceivedData() const { return has_received_data_.load(); }
+    bool hasReceivedData() const
+    {
+        return latestPose().sample.has_value();
+    }
 
     /**
      * @brief 获取裁判系统数据
@@ -100,18 +107,10 @@ class UserSerial
 
   private:
     UserSerial(const std::string &config_path = "config/serial_config.yaml");
-    void set_mode(VisionMode mode);
-
-    // 只由姿态队列消费者查询；越界或相邻样本间隔过大时返回无值。
-    std::optional<Eigen::Quaterniond>
-    interpolate_pose(std::chrono::steady_clock::time_point time,
-                     std::chrono::steady_clock::duration max_gap = std::chrono::milliseconds(100)) const;
-
     // 串口对象
     std::shared_ptr<serial::Serial>       serial_port;
     std::atomic<bool>                     isConnected{false};
     std::chrono::steady_clock::time_point last_reconnect_time_;
-    std::atomic<int64_t>                  last_data_receive_ms_{0};
 
     // 接收模式及其版本；每次切换和重连都使旧帧失效。
     VisionState state_;
@@ -136,12 +135,9 @@ class UserSerial
 
     // 数据队列
     rigtorp::SPSCQueue<QuaternionWithTimestamp> data_queue_{5000};
-    // router/独立录制器消费后保存两秒姿态历史；串口接收线程不直接访问。
-    std::deque<QuaternionWithTimestamp> pose_history_;
-    std::atomic<int64_t> pose_cutoff_ns_{0};
-
-    // 标志位：是否收到过至少一次有效数据
-    std::atomic<bool> has_received_data_{false};
+    // 最新样本和重连边界与 state_ 共用 state_mutex_，不包含消费者的历史。
+    std::optional<QuaternionWithTimestamp> latest_pose_;
+    std::chrono::steady_clock::time_point pose_cutoff_{};
 };
 
 #endif
