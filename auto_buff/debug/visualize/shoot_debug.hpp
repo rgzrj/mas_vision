@@ -7,7 +7,7 @@ namespace auto_buff
 {
 struct TrackResult;
 
-// 火控现有 Impl 持有本对象，避免公开头文件相互包含。
+// BuffDebug 持有本对象，使用本帧火控结果绘制。
 class ShootDebug : public BuffDebugBase
 {
 public:

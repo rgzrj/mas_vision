@@ -56,7 +56,6 @@ ArmorDetector::ArmorDetector(const std::string &config_path)
     if (!lights_params.IsMap() || !armors_params.IsMap() || !number_params.IsMap())
         throw std::runtime_error("Invalid armor_detector parameter groups: " + config_path);
 
-    detect_debug_.set_enabled(armor_detector["debug"].as<bool>(false));
     // 读取二值化参数
     binary_thres_ = armor_detector["binary_thres"].as<int>(90);
     // 读取颜色参数
@@ -96,7 +95,7 @@ ArmorDetector::ArmorDetector(const std::string &config_path)
         (std::filesystem::path(config_path).parent_path() / label_path).string(), confidence, ignore_classes);
 }
 
-std::vector<Armor> ArmorDetector::ArmorDetect(const cv::Mat &bgr_img) noexcept
+std::vector<Armor> ArmorDetector::ArmorDetect(const cv::Mat &bgr_img)
 {
     if (bgr_img.empty() || bgr_img.cols <= 0 || bgr_img.rows <= 0)
     {
@@ -132,12 +131,7 @@ std::vector<Armor> ArmorDetector::ArmorDetect(const cv::Mat &bgr_img) noexcept
     return armors_;
 }
 
-void ArmorDetector::draw(const cv::Mat &image)
-{
-    detect_debug_.draw(image, armors_, lights_);
-}
-
-std::vector<LightBar> ArmorDetector::findLights(const cv::Mat &bin_img, const cv::Mat &src_img) noexcept
+std::vector<LightBar> ArmorDetector::findLights(const cv::Mat &bin_img, const cv::Mat &src_img)
 {
     // 查找轮廓
     std::vector<std::vector<cv::Point>> contours;
@@ -256,7 +250,7 @@ bool ArmorDetector::filterLightColor(LightBar &lightbar, const cv::Mat &src_img)
     return true;
 }
 
-std::vector<Armor> ArmorDetector::findArmors(const std::vector<LightBar> &lights, const cv::Mat &src_img) noexcept
+std::vector<Armor> ArmorDetector::findArmors(const std::vector<LightBar> &lights, const cv::Mat &src_img)
 {
     std::vector<Armor> armors;
     std::vector<Armor> candidates; // 预筛选的候选装甲板
@@ -305,7 +299,7 @@ std::vector<Armor> ArmorDetector::findArmors(const std::vector<LightBar> &lights
     return armors;
 }
 
-bool ArmorDetector::containLight(const int i, const int j, const std::vector<LightBar> &lights) noexcept
+bool ArmorDetector::containLight(const int i, const int j, const std::vector<LightBar> &lights)
 {
     const LightBar &light_1       = lights[i], light_2 = lights[j];
     double          avg_length    = (light_1.length + light_2.length) / 2.0;

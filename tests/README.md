@@ -13,7 +13,7 @@
 | rm_utils/plotter_test.cpp | UDP 数据发送与错误恢复 |
 | apps/ | 录制/配对读取、回放和播放控制的集成行为 |
 | third_party/ | 项目 mas_log 封装的过滤、初始化、并发和退出收尾 |
-| cmake/ | SDK 查找规则 |
+| cmake/ | SDK 查找规则；Python 可用时登记为 openvino_discovery_test |
 | common/ | 断言、临时目录、合成观测和内存串口替代实现 |
 | data/ | 固定图片与输入素材 |
 
@@ -33,8 +33,14 @@ python3 tests/rm_utils/display/check_rerun_scalars.py ./build/rerun_scalar_test
 python3 tests/cmake/test_openvino_discovery.py
 ```
 
+`openvino_discovery_test` 使用临时包夹具，覆盖本地/共享环境、显式路径优先级、缓存和缺失依赖；可单独执行 `ctest --test-dir build -R openvino_discovery_test --output-on-failure`。该检查不证明运行库可加载或设备推理成功。
+
 Rerun 的 C++ 程序生成 RRD，Python 脚本读回并检查有限值、NaN/Inf 清理、历史与恢复。配置时 Python 环境支持 `rerun.chunk.RrdReader` 才登记该读回测试，否则显示依赖提示。
 
 固定图片为 data/img/input.png 和 szu_reference.jpg，检测示例配置为 auto_buff/yolo_pose.yaml。人工图片／视频预览使用 `buff_preview config.yaml`，`buff_detect_test` 只运行固定输入自检。
 
 测试构建仍需要工程的 Linux 依赖。测试按模块访问模型和显示后端，硬件逻辑回归使用内存传输，真实相机和串口诊断由 tools 入口执行。默认超时 60 秒，vision_runtime_test 为 20 秒，Plotter 端口不可用时按 77 跳过。临时目录由测试清理，历史 tests/output 材料保留。
+
+跟踪器只接收纯观测和时间：非法时间及拒绝后的状态保持由 `buff_track_test` 验证，图像尺寸不匹配由 `buff_detect_test` 的传统检测边界验证。回放夹具包含检测、跟踪和火控配置节点，关闭显示仍须满足模块构造契约。
+
+报告测试结果时区分通过、失败和依赖缺失；内存串口、显示替身不能替代真实设备或 RRD 读回。Windows 本地适配检查不等于本项目支持 Windows 构建，也不等于 Linux 全量 CTest 通过。

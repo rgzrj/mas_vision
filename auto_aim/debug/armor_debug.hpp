@@ -4,6 +4,8 @@
 
 #include <chrono>
 #include <filesystem>
+#include <memory>
+#include <optional>
 #include <opencv2/core/mat.hpp>
 #include <string>
 #include <vector>
@@ -15,14 +17,41 @@ class Node;
 
 namespace auto_aim
 {
-// 管理装甲板调试窗口布局和实机单帧提交。
+class ArmorDetector;
+class ArmorTrack;
+class ArmorShoot;
+class Target;
+struct Armor;
+struct AimResult;
+
+// 串行管理装甲板布局与单帧绘制；计算和姿态等待不持有显示帧锁。
 class ArmorDebug
 {
 public:
-    explicit ArmorDebug(const std::filesystem::path &config);
+    // realtime=false 时不注册布局，由独立回放入口完成会话与布局装配。
+    explicit ArmorDebug(const std::filesystem::path &config, bool realtime = true);
+    ~ArmorDebug();
 
-    [[nodiscard]] rm_utils::Display::Frame begin_frame(std::chrono::steady_clock::time_point timestamp) const;
-    void pose_unavailable(const cv::Mat &image) const;
+    // 本次结算的只读借用，不保存到后续帧；对象及结果须存活至 draw 返回且不被更新。
+    struct Tracking
+    {
+        const ArmorTrack &tracker;
+        const ArmorShoot &shooter;
+        const std::optional<Target> &target;
+        const AimResult &aimed;
+        const std::vector<Armor> &armors;
+    };
+
+    /**
+     * @brief 统一绘制本帧；无 tracking 表示姿态不可用，仅显示检测并清理旧跟踪/火控。
+     * @note 调用前完成算法和帧验收；只在本函数内持有显示帧锁。
+     */
+    void draw(std::chrono::steady_clock::time_point timestamp, const cv::Mat &image,
+              const ArmorDetector &detector, std::optional<Tracking> tracking = std::nullopt);
+    // 回放启动处理前关闭可视化，不影响独立 UDP Plotter。
+    void disable() noexcept { views_ = 0; }
+    // 在模式失效时刻清理数值状态，保留历史图像，不运行算法。
+    void mode_unavailable(std::chrono::steady_clock::time_point timestamp, const cv::Mat &image = {}) const;
 
     /**
      * @brief 读取各模块的图像调试开关
@@ -38,6 +67,7 @@ public:
      */
     static void configure_layout(unsigned views, bool realtime);
 
+private:
     /**
      * @brief 缺少姿态或模式未启用时，清除上一帧叠图并显示当前状态
      * @param image 当前帧 BGR 图像
@@ -49,8 +79,10 @@ public:
     static void unavailable(const cv::Mat &image, unsigned views, const std::string &status,
                             bool include_detect = false);
 
-private:
+    [[nodiscard]] rm_utils::Display::Frame begin_frame(std::chrono::steady_clock::time_point timestamp) const;
+    struct Impl;
     unsigned views_;
+    std::unique_ptr<Impl> impl_;
 };
 
 // 各绘制子类共用窗口开关、FPS 统计和图元提交。

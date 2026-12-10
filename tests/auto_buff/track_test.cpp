@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <limits>
 
 using namespace auto_buff;
 using tests::require;
@@ -28,7 +29,7 @@ int main() {
         std::array<double, 9> k{900, 0, 480, 0, 900, 270, 0, 0, 1};
         auto_buff::RmcsTracker calibrated_tracker(hik, YAML::Node{});
         const auto calibrated = calibrated_tracker.update(
-            synthetic(0, k, Eigen::Quaterniond::Identity(), Eigen::Vector3d(.1, .2, .3)), 0, image);
+            synthetic(0, k, Eigen::Quaterniond::Identity(), Eigen::Vector3d(.1, .2, .3)), 0);
         require(calibrated.initialized &&
                     cv::norm(cv::Vec3d(calibrated.state.x - 5, calibrated.state.y, calibrated.state.z)) < .05,
                 "Optical-to-RMCS handeye conversion changed");
@@ -37,32 +38,32 @@ int main() {
         auto only_single = synthetic(0, k);
         for (auto &b : only_single.boards)
             b.appearance = auto_buff::Appearance::single_ring;
-        require(!tracker.update(only_single, 0, image).initialized,
+        require(!tracker.update(only_single, 0).initialized,
                 "Single rings must not initialize a pose");
         auto clipped_seed = synthetic(.02, k);
         clipped_seed.boards[0].features_valid = false;
-        require(!tracker.update(clipped_seed, .02, image).initialized,
+        require(!tracker.update(clipped_seed, .02).initialized,
                 "Clipped endpoints must not seed PnP");
         auto unobserved_r = synthetic(.025, k);
         unobserved_r.markers[0].observed = false;
-        require(!tracker.update(unobserved_r, .025, image).initialized,
+        require(!tracker.update(unobserved_r, .025).initialized,
                 "Unobserved R must not seed PnP");
         tracker.reset();
         auto neutral_r = synthetic(.03, k);
         neutral_r.markers[0].color = auto_buff::EnemyColor::UNKNOWN;
-        const auto neutral_state = tracker.update(neutral_r, .03, image);
+        const auto neutral_state = tracker.update(neutral_r, .03);
         require(neutral_state.initialized && neutral_state.color == auto_buff::EnemyColor::RED,
                 "Neutral R must initialize using the selected board color");
         auto neutral_update = synthetic(.04, k);
         neutral_update.markers[0].color = auto_buff::EnemyColor::UNKNOWN;
-        require(tracker.update(neutral_update, .04, image).observed,
+        require(tracker.update(neutral_update, .04).observed,
                 "Neutral R or selected board disappeared after initialization");
         tracker.reset();
         auto multiple_r = synthetic(.04, k);
         // A high glyph score must not hide the lower-scored geometrically correct
         // R.
         multiple_r.markers.insert(multiple_r.markers.begin(), auto_buff::RuneIcon{{80, 60}, 2, auto_buff::EnemyColor::RED, true});
-        const auto multi_state = tracker.update(multiple_r, .04, image);
+        const auto multi_state = tracker.update(multiple_r, .04);
         require(multi_state.initialized && cv::norm(cv::Vec3d(multi_state.state.x - 5, multi_state.state.y,
                                                               multi_state.state.z)) < .05,
                 "Higher-scored false R suppressed the correct PnP candidate");
@@ -72,10 +73,10 @@ int main() {
         double angle_before_occlusion = 0;
         for (int i = 0; i <= 225; ++i) {
             double time = i / 50.;
-            auto_buff::BuffDetector::Detection input = synthetic(time, k);
+            auto_buff::RuneObservation input = synthetic(time, k);
             if (i >= 100 && i < 104)
                 input = {}; // Occlusion must predict, not inject held measurements.
-            state = tracker.update(input, time, image);
+            state = tracker.update(input, time);
             require(state.initialized, "RMCS failed known-calibration initialization/tracking");
             require(std::abs(state.ekf.state[0] - state.state.x) < 1e-10 &&
                         std::abs(state.ekf.state[4] - state.state.rotation_angle) < 1e-10 &&
@@ -118,7 +119,7 @@ int main() {
                 Eigen::AngleAxisd(.04 * std::cos(time), Eigen::Vector3d::UnitY());
             const Eigen::Vector3d translation = gimbal * Eigen::Vector3d(.1, .02, .03);
             moving_tracker.set_imu_orientation(basis * gimbal * basis.conjugate());
-            moving_state = moving_tracker.update(synthetic(time, k, gimbal, translation), time, image);
+            moving_state = moving_tracker.update(synthetic(time, k, gimbal, translation), time);
             require(moving_state.initialized, "Dynamic handeye failed to initialize or track");
             require(moving_state.gimbal_orientation && moving_state.gimbal_orientation->angularDistance(gimbal) < 1e-8,
                     "Shoot display lost the exposure-paired gimbal orientation");
@@ -128,7 +129,7 @@ int main() {
         }
         require(std::abs(moving_state.state.rotation_speed - .8) < .08,
                 "Camera motion corrupted the fitted rune speed");
-        require(!moving_tracker.update({}, 4.52, image).gimbal_orientation,
+        require(!moving_tracker.update({}, 4.52).gimbal_orientation,
                 "Shoot display reused the previous frame's gimbal observation");
         auto future = synthetic(4.6, k);
         double worst = 0;
@@ -141,7 +142,7 @@ int main() {
         require(worst < 3, "RMCS future pixels disagree with the known motion");
         auto clipped_update = synthetic(4.52, k);
         clipped_update.boards[0].features_valid = false;
-        auto updated = tracker.update(clipped_update, 4.52, image);
+        auto updated = tracker.update(clipped_update, 4.52);
         require(updated.initialized &&
                     std::ranges::any_of(updated.matched,
                                         [&](const auto &p) {
@@ -150,15 +151,22 @@ int main() {
                                                             clipped_update.boards[0].center) < 1;
                                         }),
                 "An initialized RMCS tracker discarded a valid clipped-ring center");
-        require(!tracker.update({}, 6.1, image).initialized, "Lost tracker failed to reset");
-        require(tracker.update(synthetic(6.2, k), 6.2, image).initialized, "RMCS failed reacquisition");
-        bool mismatch = false;
-        try {
-            (void)tracker.update({}, 6.3, cv::Mat::zeros(480, 640, CV_8UC3));
-        } catch (const std::runtime_error &) {
-            mismatch = true;
+        require(!tracker.update({}, 6.1).initialized, "Lost tracker failed to reset");
+        require(tracker.update(synthetic(6.2, k), 6.2).initialized, "RMCS failed reacquisition");
+        // 纯观测入口负责时间校验；图像分辨率由 traditional_check 的检测边界验证。
+        for (const double invalid_time : {-1.0, std::numeric_limits<double>::infinity(),
+                                          std::numeric_limits<double>::quiet_NaN()}) {
+            bool rejected = false;
+            try {
+                (void)tracker.update({}, invalid_time);
+            } catch (const std::runtime_error &) {
+                rejected = true;
+            }
+            require(rejected, "Invalid tracker timestamp was accepted");
         }
-        require(mismatch, "Calibration resolution mismatch was accepted");
+        const auto after_invalid = tracker.update(synthetic(6.3, k), 6.3);
+        require(after_invalid.initialized && after_invalid.observed,
+                "Rejected timestamp corrupted the existing tracking state");
         std::cout << "RMCS: known 3D geometry, 0.8 rad/s, occlusion, replay "
                      "warmup, prediction and reacquisition passed.\n";
     });

@@ -1,4 +1,5 @@
 #pragma once
+#include <stdexcept>
 #include <algorithm>
 #include <cstdint>
 #include <string>
@@ -41,13 +42,20 @@ class Serial
 public:
     inline static std::vector<uint8_t> incoming;
     inline static std::vector<uint8_t> sent;
-    Serial(const std::string &, uint32_t, Timeout, bytesize_t, parity_t, stopbits_t, flowcontrol_t) {}
+    inline static bool fail_write = false;
+    inline static int live_instances = 0, close_calls = 0;
+    Serial(const std::string &, uint32_t, Timeout, bytesize_t, parity_t, stopbits_t, flowcontrol_t)
+    {
+        ++live_instances;
+    }
+    ~Serial() { --live_instances; }
     bool isOpen() const
     {
         return open_;
     }
     void close()
     {
+        if (open_) ++close_calls;
         open_ = false;
     }
     size_t available() const
@@ -63,6 +71,7 @@ public:
     }
     size_t write(const uint8_t *p, size_t n)
     {
+        if (fail_write) throw std::runtime_error("Simulated TX disconnect");
         sent.assign(p, p + n);
         return n;
     }

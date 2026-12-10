@@ -213,7 +213,7 @@ tracy-capture -a 127.0.0.1 -o yolo.tracy
 
 让 Capture 先等待连接，再运行带 `--wait 15` 的 YOLO 工具。结束后用 Profiler 打开记录，或用 `tracy-csvexport yolo.tracy` 导出区段统计。Tracy Viewer/Capture 都属于独立工具，不是主程序依赖。
 
-本机验证所用 Python 为 `D:/YOLOV8/python.exe`，依赖位于 `.deps/openvino_runtime` 和 `.deps/model_tools`；可通过 `PYTHONPATH` 使用。Windows 官方 Tracy 工具已下载到 `.deps/tracy/0.14.1`，其他机器需自行安装同版本。
+历史 Windows 验证使用 `D:/YOLOV8/python.exe` 和本机安装的运行库、模型工具与 Tracy 0.14.1，不构成 Linux 部署依赖。Linux 的运行环境和库位置见根目录 README；Tracy Viewer/Capture 工具需另行安装同版本。
 
 官方资料：[Tracy](https://github.com/wolfpld/tracy)、[Netron](https://github.com/lutzroeder/netron)、[OpenVINO Benchmark](https://docs.openvino.ai/2026/get-started/learn-openvino/openvino-samples/benchmark-tool.html)。
 
@@ -249,9 +249,11 @@ Windows 程序为 `build/buff_debug_test.exe`。检查禁用、离线顺序、�
 ```bash
 cmake -S . -B build -DBUILD_TOOLS=ON
 cmake --build build --target camera_test serial_test buff_preview -j4
-./build/camera_test config/auto_buff.yaml 10 --display
+./build/camera_test config/executor.yaml 10 --display
 ./build/serial_test config/serial_config.yaml 10
 ./build/buff_preview tests/auto_buff/yolo_pose.yaml
 ```
 
 相机诊断需要配置中的 input.type / input.camera_config，串口诊断需要真实串口。`buff_preview` 读取示例配置中的媒体路径。协议 CRC 与包布局由 `serial_protocol_test` 自动检查。
+
+公共显示后端设置读取config/executor.yaml；相机诊断不读取打符业务参数。gpu_live_profile的帧龄阈值为独立测速参数--max-frame-age-ms（默认100），不读取实机runtime设置；打符检测/跟踪/火控参数仍来自auto_buff.yaml。buff_preview从输入配置同目录的executor.yaml读取显示后端，输入路径和算法参数仍来自传入的配置。

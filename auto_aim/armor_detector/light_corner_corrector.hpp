@@ -25,7 +25,7 @@ class LightCornerCorrector
      * @param lights 本帧来源灯条，每根只精修一次
      * @param gray_img 灰度图像
      */
-    void correctCorners(std::vector<LightBar> &lights, const cv::Mat &gray_img) const noexcept;
+    void correctCorners(std::vector<LightBar> &lights, const cv::Mat &gray_img) const;
 
   private:
     /**
@@ -33,7 +33,7 @@ class LightCornerCorrector
      * @param lightbar 待修正的灯条
      * @param gray_img 灰度图像
      */
-    void correctLightbar(LightBar &lightbar, const cv::Mat &gray_img) const noexcept;
+    void correctLightbar(LightBar &lightbar, const cv::Mat &gray_img) const;
 };
 
 } // namespace auto_aim

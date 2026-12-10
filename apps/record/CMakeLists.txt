@@ -14,7 +14,7 @@ endif()
 
 add_library(vision_session STATIC session.cpp)
 vision_target_options(vision_session)
-target_link_libraries(vision_session PUBLIC buff_io ${BUFF_YAML_TARGET})
+target_link_libraries(vision_session PUBLIC buff_io ${BUFF_YAML_TARGET} PRIVATE buff_utils)
 add_library(vision_record STATIC record.cpp)
 vision_target_options(vision_record)
 target_link_libraries(vision_record PUBLIC vision_session camera serial buff_display PRIVATE ${BUFF_YAML_TARGET})

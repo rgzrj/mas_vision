@@ -1,4 +1,4 @@
-# 打符算法按 YAML 在内部调用调试子类；不依赖应用回放和媒体录制。
+# BuffDebug 统一组织打符绘制；算法和调试暂时保留在同一构建目标。
 add_library(auto_buff STATIC
     buff_detect/buff_detector.cpp
     buff_detect/traditional/rmcs/compat/thinning.cpp

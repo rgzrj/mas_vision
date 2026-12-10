@@ -76,8 +76,8 @@ int calibrate_handeye_main()
     Eigen::Matrix3d R_gimbal2imubody = Eigen::Matrix<double, 3, 3, Eigen::RowMajor>(R_gimbal2imubody_data.data());
 
     // 初始化相机、串口和显示
-    auto                 &user_serial = UserSerial::getInstance("config/serial_config.yaml");
-    hardware::PoseHistory poses;
+    UserSerial user_serial("config/serial_config.yaml");
+    hardware::PosePool poses(user_serial.dataTimeout());
     auto                  camera = hardware::Camera::create(CONFIG_PATH);
     if (!camera->open()) throw std::runtime_error("Cannot open camera for hand-eye calibration");
 
@@ -101,7 +101,7 @@ int calibrate_handeye_main()
 
             while (!stop.stop_requested() && !g_shutdown)
             {
-                user_serial.receiveSerial();
+                user_serial.receiveSerial(poses);
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
         });
@@ -116,14 +116,13 @@ int calibrate_handeye_main()
     {
         // 处理窗口事件，再获取图像与曝光时刻配对的姿态。
         display.poll(nullptr, on_key);
-        user_serial.pollPose(poses);
         if (g_shutdown || calib_state.quit_requested) break;
 
         auto frame = camera->read(std::chrono::milliseconds(100));
         if (frame.frame.empty()) continue;
 
         cv::Mat    image = frame.frame.clone();
-        const auto pose  = user_serial.awaitPose(poses, frame.timestamp);
+        const auto pose  = poses.at(frame.timestamp, hardware::PosePool::kPoseWait);
 
         // 计算云台到世界的旋转
         Eigen::Matrix3d R_imubody2imuabs = Eigen::Matrix3d::Identity();

@@ -34,14 +34,15 @@ inline YAML::Node traditional_config(const std::string &color = "red", const YAM
 struct FrameDetector : auto_buff::BuffDetector
 {
     explicit FrameDetector(const YAML::Node &config = traditional_config()) : BuffDetector(config) {}
-    Detection observation;
+    auto_buff::RuneObservation observation;
     std::optional<Detection> pending;
 
     bool submit(const cv::Mat &image, double seconds, auto_buff::RuneMode mode = auto_buff::RuneMode::unknown) override
     {
         if (pending)
             return false;
-        pending          = observation;
+        pending.emplace();
+        pending->observation = observation;
         pending->image   = image;
         pending->seconds = seconds;
         pending->mode    = mode;

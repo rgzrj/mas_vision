@@ -121,11 +121,11 @@ BuffDetector::Detection make_pose_detection(const std::vector<PoseDetection> &po
     for (const auto &pose : poses)
     {
         // 多片符板可以共享同一个 R；保留高分位置并合并相邻重复候选。
-        if (pose.valid[2] && !std::ranges::any_of(result.markers, [&](const auto &marker)
+        if (pose.valid[2] && !std::ranges::any_of(result.observation.markers, [&](const auto &marker)
                                                   { return cv::norm(marker.center - pose.points[2]) < 5; }))
         {
             // R 无颜色类别，不能填筛选策略。
-            result.markers.push_back({pose.points[2], pose.score, EnemyColor::UNKNOWN, true});
+            result.observation.markers.push_back({pose.points[2], pose.score, EnemyColor::UNKNOWN, true});
         }
 
         // 处理大符激活灯臂
@@ -156,7 +156,7 @@ BuffDetector::Detection make_pose_detection(const std::vector<PoseDetection> &po
             // 灯臂轮廓提取。
             extract_yolo_light_arm_contour(image, arm);
 
-            result.light_arms.push_back(std::move(arm));
+            result.observation.light_arms.push_back(std::move(arm));
             continue;
         }
 
@@ -201,7 +201,7 @@ BuffDetector::Detection make_pose_detection(const std::vector<PoseDetection> &po
 
         // 状态来自网络；像素几何只精修位置，不把已激活板改成待击板。
         board.source = pose.state == 0 ? "yolo_inactive" : "yolo_small_activated";
-        result.boards.push_back(board);
+        result.observation.boards.push_back(board);
     }
     return result;
 }

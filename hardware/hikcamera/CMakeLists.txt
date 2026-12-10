@@ -6,7 +6,8 @@ target_link_libraries(hikcamera PUBLIC hardware_common ${BUFF_YAML_TARGET} buff_
 
 set(MVS_ROOT "/opt/MVS" CACHE PATH "Hikrobot MVS SDK root")
 find_path(MVS_INCLUDE_DIR MvCameraControl.h HINTS "${MVS_ROOT}/include" REQUIRED)
-find_library(MVS_LIBRARY MvCameraControl HINTS "${MVS_ROOT}/lib/64" REQUIRED)
+find_library(MVS_LIBRARY MvCameraControl HINTS "${MVS_ROOT}/lib/64" "${MVS_ROOT}/lib/aarch64" REQUIRED)
 target_include_directories(hikcamera PUBLIC "${MVS_INCLUDE_DIR}")
 target_link_libraries(hikcamera PUBLIC "${MVS_LIBRARY}")
-set_property(TARGET hikcamera APPEND PROPERTY BUILD_RPATH "${MVS_ROOT}/lib/64")
+get_filename_component(MVS_LIBRARY_DIR "${MVS_LIBRARY}" DIRECTORY)
+set_property(TARGET hikcamera APPEND PROPERTY BUILD_RPATH "${MVS_LIBRARY_DIR}")

@@ -74,7 +74,7 @@ void check_traditional() {
     auto_buff::TraditionalDetector detector(tests::traditional_config("red", YAML::Load("save_masks: true")), YAML::LoadFile(camera.string()));
     cv::Mat blank = cv::Mat::zeros(480, 640, CV_8UC3);
     auto empty = tests::detect(detector, blank, 0);
-    require(empty.markers.empty() && empty.boards.empty() && empty.mask.size() == blank.size(),
+    require(empty.observation.markers.empty() && empty.observation.boards.empty() && empty.mask.size() == blank.size(),
             "Blank input or full-frame mask contract failed");
     cv::Mat ring = blank.clone();
     cv::circle(ring, {320, 240}, 60, {0, 0, 220}, 3, cv::LINE_AA);
@@ -85,31 +85,31 @@ void check_traditional() {
     host_yaml.remove("image_height");
     std::ofstream(host_camera) << host_yaml;
     auto_buff::TraditionalDetector host_detector(tests::traditional_config(), YAML::LoadFile(host_camera.string()));
-    require(tests::detect(host_detector, ring, 0).boards.size() == 1,
+    require(tests::detect(host_detector, ring, 0).observation.boards.size() == 1,
             "Host calibration without image dimensions cannot detect a ring");
     fs::remove(host_camera);
     auto active = tests::detect(detector, ring, 0);
-    require(active.boards.size() == 1 && active.boards[0].appearance == auto_buff::Appearance::single_ring &&
-                !active.boards[0].features_valid,
+    require(active.observation.boards.size() == 1 && active.observation.boards[0].appearance == auto_buff::Appearance::single_ring &&
+                !active.observation.boards[0].features_valid,
             "Single ring must be active with no physical arm endpoints");
     auto big_active = tests::detect(detector, ring, 0, auto_buff::RuneMode::big);
-    require(big_active.boards.size() == 1 &&
-                big_active.boards[0].appearance == auto_buff::Appearance::big_activated &&
-                !big_active.boards[0].features_valid,
+    require(big_active.observation.boards.size() == 1 &&
+                big_active.observation.boards[0].appearance == auto_buff::Appearance::big_activated &&
+                !big_active.observation.boards[0].features_valid,
             "Traditional big-rune mode discarded an active center");
-    for (auto corner : active.boards[0].corners)
+    for (auto corner : active.observation.boards[0].corners)
         require(corner == cv::Point2d{}, "Upstream ring radius placeholders leaked as arm measurements");
     // 同一检测器切色，模拟电控覆盖本地红色后再恢复配置。
     cv::Mat blue_ring = blank.clone();
     cv::circle(blue_ring, {320, 240}, 60, {220, 0, 0}, 3, cv::LINE_AA);
-    require(tests::detect(detector, blue_ring, 0).boards.empty(), "Red detector accepted a blue ring");
+    require(tests::detect(detector, blue_ring, 0).observation.boards.empty(), "Red detector accepted a blue ring");
     detector.BuffDetector_Set_Color(auto_buff::EnemyColor::BLUE);
     auto blue = tests::detect(detector, blue_ring, 0);
-    require(blue.boards.size() == 1 && blue.boards[0].color == auto_buff::EnemyColor::BLUE &&
-                tests::detect(detector, ring, 0).boards.empty(),
+    require(blue.observation.boards.size() == 1 && blue.observation.boards[0].color == auto_buff::EnemyColor::BLUE &&
+                tests::detect(detector, ring, 0).observation.boards.empty(),
             "Runtime blue selection failed");
     detector.BuffDetector_Set_Color(auto_buff::EnemyColor::RED);
-    require(tests::detect(detector, ring, 0).boards.size() == 1 && tests::detect(detector, blue_ring, 0).boards.empty(),
+    require(tests::detect(detector, ring, 0).observation.boards.size() == 1 && tests::detect(detector, blue_ring, 0).observation.boards.empty(),
             "Local red selection was not restored");
     cv::Mat disk = ring.clone();
     cv::circle(disk, {320, 240}, 33, {0, 0, 220}, 3, cv::LINE_AA);
@@ -117,18 +117,18 @@ void check_traditional() {
     for (auto tip : tips)
         cv::line(disk, {320, 240}, tip, {0, 0, 255}, 5, cv::LINE_AA);
     auto pending = tests::detect(detector, disk, .1);
-    require(pending.boards.size() == 1 && pending.boards[0].appearance == auto_buff::Appearance::full_mark &&
-                pending.boards[0].features_valid,
+    require(pending.observation.boards.size() == 1 && pending.observation.boards[0].appearance == auto_buff::Appearance::full_mark &&
+                pending.observation.boards[0].features_valid,
             "Original RMCS four-arm extraction failed");
-    require(cv::norm(pending.boards[0].center - cv::Point2d(320, 240)) < 1,
+    require(cv::norm(pending.observation.boards[0].center - cv::Point2d(320, 240)) < 1,
             "Original contour center changed");
     for (auto tip : tips) {
         double best = 1e9;
-        for (auto actual : pending.boards[0].corners)
+        for (auto actual : pending.observation.boards[0].corners)
             best = std::min(best, cv::norm(actual - cv::Point2d(tip)));
         require(best < 8, "Original RMCS endpoint differs from the physical synthetic tip");
     }
-    require(tests::detect(detector, disk, .1).boards.size() == pending.boards.size(),
+    require(tests::detect(detector, disk, .1).observation.boards.size() == pending.observation.boards.size(),
             "Stateless RMCS gained temporal confirmation or timestamp reset rules");
     bool rejected = false;
     try {
@@ -152,28 +152,28 @@ void check_traditional() {
         auto expected = original.detect(photo);
         auto_buff::TraditionalDetector adapted(tests::traditional_config(name, YAML::Load("save_masks: true")), calibration);
         auto actual = tests::detect(adapted, photo, 0);
-        require(actual.boards.size() == expected.bullseyes.size(),
+        require(actual.observation.boards.size() == expected.bullseyes.size(),
                 "Adapter changed upstream detection count");
-        require(actual.markers.size() == expected.icons.size(), "Adapter discarded upstream R candidates");
+        require(actual.observation.markers.size() == expected.icons.size(), "Adapter discarded upstream R candidates");
         for (std::size_t i = 0; i < expected.icons.size(); ++i) {
-            require(cv::norm(actual.markers[i].center -
+            require(cv::norm(actual.observation.markers[i].center -
                              cv::Point2d(expected.icons[i].center.x, expected.icons[i].center.y)) < 1e-9 &&
-                        actual.markers[i].score == expected.icons[i].score && actual.markers[i].color == color &&
-                        actual.markers[i].observed,
+                        actual.observation.markers[i].score == expected.icons[i].score && actual.observation.markers[i].color == color &&
+                        actual.observation.markers[i].observed,
                     "Adapter changed R candidate position/score/color");
         }
         for (std::size_t i = 0; i < expected.bullseyes.size(); ++i) {
             const auto &target = expected.bullseyes[i];
-            require(cv::norm(actual.boards[i].center - cv::Point2d(target.center.x, target.center.y)) <
+            require(cv::norm(actual.observation.boards[i].center - cv::Point2d(target.center.x, target.center.y)) <
                             1e-9 &&
-                        actual.boards[i].pvd == target.score && actual.boards[i].color == color,
+                        actual.observation.boards[i].pvd == target.score && actual.observation.boards[i].color == color,
                     "Adapter changed original centers/PVD/color");
         }
         cv::Mat mask;
         auto_buff::extract_channel(photo, color, mask);
         require(cv::countNonZero(mask != actual.mask) == 0,
                 "Diagnostic mask differs from upstream color extraction");
-        std::cout << "Photo " << name << ": R=" << actual.markers.size() << " boards=" << actual.boards.size()
+        std::cout << "Photo " << name << ": R=" << actual.observation.markers.size() << " boards=" << actual.observation.boards.size()
                   << " (matches upstream)\n";
     }
     fs::remove(camera);

@@ -21,8 +21,6 @@ ArmorTrack::ArmorTrack(const std::string &track_config_path, const std::string &
         const YAML::Node config = YAML::LoadFile(track_config_path);
         const YAML::Node track  = config["auto_aim"]["armor_track"];
 
-        track_debug_.set_enabled(track["armor_track_debug"].as<bool>(track["debug"].as<bool>(false)));
-        pose_debug_.set_enabled(track_debug_.enabled() && track["armor_pose_debug"].as<bool>(false));
         
         plotter_enable_              = track["plotter_enable"].as<bool>(false);
         min_detect_count_            = track["min_detect_count"].as<int>(5);
@@ -50,7 +48,7 @@ void ArmorTrack::reset()
 }
 
 std::optional<Target> ArmorTrack::track(std::vector<Armor> &armors, std::chrono::steady_clock::time_point t,
-                                       const cv::Mat &bgr_img) noexcept
+                                       const cv::Mat &bgr_img)
 {
     const auto dt   = rm_utils::delta_time(t, last_timestamp_);
     last_timestamp_ = t;
@@ -105,9 +103,6 @@ std::optional<Target> ArmorTrack::track(std::vector<Armor> &armors, std::chrono:
     }
 
     plotHandeye(armors);
-
-    track_debug_.draw(bgr_img, armors, *this);
-    pose_debug_.draw(bgr_img, armors, armor_pose_);
 
     if ((state_ == "tracking" || state_ == "temp_lost") && target_.has_value())
         return target_;

@@ -13,7 +13,7 @@
 ```
 
 - `buff_detect` 只认识图像坐标，不读取相机外参，也不生成三维位置。
-- `buff_track` 不读取 YOLO 的类别通道和关键点下标，只消费 `RuneIcon`、`Board`、`LightArm`。
+- `buff_track` 不读取 YOLO 的类别通道和关键点下标，只消费 `RuneObservation` 中的 `RuneIcon`、`Board`、`LightArm`，不依赖检测器对象或完成帧元信息。
 - `PoseDetection` 是 YOLO 适配层的私有协议，不能进入公共类型或跟踪层。
 - 未激活板和小符已激活圆环都可以提供四点；大符激活灯臂只提供灯臂观测，板心由空间几何重建。
 

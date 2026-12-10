@@ -34,14 +34,14 @@ int main()
             require(rm_utils::Trajectory(0, 5, 0).unsolvable && rm_utils::Trajectory(22.5, 10000, 0).unsolvable,
                     "Invalid speed or unreachable target acquired a trajectory");
             auto_buff::RuneShooter shooter(auto_buff::RuneShooter::Config{});
-            shooter.update({stamp});
-            const auto idle_aim = shooter.aim(state, stamp);
+
+            const auto idle_aim = shooter.aim(state, stamp, stamp);
             require(idle_aim && !idle_aim->should_shoot && idle_aim->idle &&
                         idle_aim->prediction_time > idle_aim->fly_time,
                     "Rune fire control did not begin with the RMCS idle window");
             const auto shoot_stamp = stamp + std::chrono::milliseconds(410);
-            shooter.update({shoot_stamp});
-            const auto shoot_aim = shooter.aim(state, stamp);
+
+            const auto shoot_aim = shooter.aim(state, stamp, shoot_stamp);
             require(shoot_aim && shoot_aim->should_shoot && !shoot_aim->idle &&
                         std::hypot(shoot_aim->attack.y() - shoot_aim->center.y(),
                                    shoot_aim->attack.z() - shoot_aim->center.z()) > .6,
@@ -63,10 +63,9 @@ int main()
             auto_buff::RuneShooter loaded(config_path);
             std::filesystem::remove(config_path);
 
-            configured.update({stamp});
-            loaded.update({stamp});
-            const auto expected = configured.aim(state, stamp);
-            const auto actual   = loaded.aim(state, stamp);
+
+            const auto expected = configured.aim(state, stamp, stamp);
+            const auto actual   = loaded.aim(state, stamp, stamp);
             require(expected && actual && std::abs(actual->aim_yaw - expected->aim_yaw) < 1e-12 &&
                         std::abs(actual->aim_pitch - expected->aim_pitch) < 1e-12 &&
                         std::abs(actual->fly_time - expected->fly_time) < 1e-12 &&
@@ -77,8 +76,8 @@ int main()
             require(std::abs(shoot_aim->aim_yaw - .135343) < 1e-6 && std::abs(shoot_aim->aim_pitch + .0203165) < 1e-6 &&
                         std::abs(shoot_aim->fly_time - .232633) < 1e-6,
                     "MAS trajectory integration changed the recorded buff fire-control baseline");
-            shooter.update({stamp + std::chrono::milliseconds(610)});
-            const auto next_idle = shooter.aim(state, stamp);
+
+            const auto next_idle = shooter.aim(state, stamp, stamp + std::chrono::milliseconds(610));
             require(next_idle && !next_idle->should_shoot && next_idle->idle,
                     "Rune fire control did not return to the RMCS idle window");
 

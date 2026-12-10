@@ -128,6 +128,10 @@ target_link_libraries(rerun_scalar_test PRIVATE buff_display)
 # 读回 RRD 并校验事件；只有所需 Python SDK 可用时登记。
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+    # 查找规则使用临时包夹具，不依赖本机安装或加载 OpenVINO。
+    add_test(NAME openvino_discovery_test
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_openvino_discovery.py"
+                --cmake "${CMAKE_COMMAND}")
     execute_process(COMMAND "${Python3_EXECUTABLE}" -c "from rerun.chunk import RrdReader"
         RESULT_VARIABLE rerun_reader_status OUTPUT_QUIET ERROR_QUIET)
     if(rerun_reader_status EQUAL 0)
@@ -164,7 +168,7 @@ add_test(NAME vision_routing_test COMMAND vision_routing_test)
 add_executable(serial_state_test hardware/serial_state_test.cpp ${PROJECT_SOURCE_DIR}/hardware/serial/user_serial.cpp)
 vision_target_options(serial_state_test)
 target_include_directories(serial_state_test BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/common/mock_serial)
-target_link_libraries(serial_state_test PRIVATE hardware_common buff_utils Eigen3::Eigen ${BUFF_YAML_TARGET})
+target_link_libraries(serial_state_test PRIVATE hardware_common buff_utils Eigen3::Eigen ${BUFF_YAML_TARGET} Threads::Threads)
 add_test(NAME serial_state_test COMMAND serial_state_test)
 
 # runtime 模块回归。
@@ -176,7 +180,7 @@ add_executable(vision_runtime_test runtime/vision_runtime_test.cpp
 vision_target_options(vision_runtime_test)
 target_compile_definitions(vision_runtime_test PRIVATE BUFF_PROJECT_DIR="${VISION_SOURCE_DIR}")
 target_include_directories(vision_runtime_test BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/common/mock_serial)
-target_link_libraries(vision_runtime_test PRIVATE hardware_common auto_aim auto_buff ${BUFF_YAML_TARGET})
+target_link_libraries(vision_runtime_test PRIVATE hardware_common auto_aim auto_buff ${BUFF_YAML_TARGET} Threads::Threads)
 add_test(NAME vision_runtime_test COMMAND vision_runtime_test)
 set_tests_properties(vision_runtime_test PROPERTIES TIMEOUT 20)
 
@@ -190,10 +194,10 @@ vision_target_options(latest_frame_slot_test)
 target_link_libraries(latest_frame_slot_test PRIVATE hardware_common Threads::Threads)
 add_test(NAME latest_frame_slot_test COMMAND latest_frame_slot_test)
 
-add_executable(pose_history_test hardware/pose_history_test.cpp)
-vision_target_options(pose_history_test)
-target_link_libraries(pose_history_test PRIVATE hardware_common Eigen3::Eigen)
-add_test(NAME pose_history_test COMMAND pose_history_test)
+add_executable(pose_pool_test hardware/pose_pool_test.cpp)
+vision_target_options(pose_pool_test)
+target_link_libraries(pose_pool_test PRIVATE hardware_common Eigen3::Eigen Threads::Threads)
+add_test(NAME pose_pool_test COMMAND pose_pool_test)
 
 # apps 模块回归。
 add_executable(replay_test apps/replay_test.cpp)

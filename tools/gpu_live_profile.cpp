@@ -3,7 +3,7 @@
 #include "auto_buff/buff_detect/yolo/timing.hpp"
 #include "auto_buff/buff_track/track/buff_tracker.hpp"
 #include "auto_buff/buff_shoot/rune_shooter.hpp"
-#include "auto_buff/debug/visualize/detect_debug.hpp"
+#include "auto_buff/debug/buff_debug.hpp"
 #include "hardware/camera/camera.hpp"
 #include "hardware/serial/user_serial.hpp"
 #include "rm_utils/io/media_recorder.hpp"
@@ -107,11 +107,12 @@ int run(int argc, char **argv)
     if (argc == 2 && std::string(argv[1]) == "--help")
     {
         fmt::print(
-            "gpu_live_profile [--seconds 900] [--fps 120] [--streams 2] [--no-display]\n"
+            "gpu_live_profile [--seconds 900] [--fps 120] [--streams 2] [--max-frame-age-ms 100] [--no-display]\n"
             "Uses config/auto_buff.yaml and the configured camera backend; receives pose/mode, never sends vision commands.\n");
         return 0;
     }
     double duration = 900, fps = 120;
+    double max_age = 100; // 本次测速的丢帧阈值，独立于实机 executor 调度设置。
     int    streams    = 2;
     bool   no_display = false;
     for (int i = 1; i < argc; ++i)
@@ -127,6 +128,8 @@ int run(int argc, char **argv)
             fps = std::stod(argv[++i]);
         else if (option == "--streams")
             streams = std::stoi(argv[++i]);
+        else if (option == "--max-frame-age-ms")
+            max_age = std::stod(argv[++i]);
         else
             throw std::invalid_argument("Unknown option: " + option);
     }
@@ -138,6 +141,7 @@ int run(int argc, char **argv)
     cv::setNumThreads(1);
     const std::filesystem::path config_path      = "config/auto_buff.yaml";
     const auto                  config           = YAML::LoadFile(config_path.string());
+    const std::filesystem::path executor_path     = "config/executor.yaml";
     const auto                  detect           = config["auto_buff"]["detect"]["yolo"];
     const auto                  refine           = detect["feature_points"].as<std::string>("rmcs_pixels");
     const double                confidence       = detect["confidence"].as<double>(.25);
@@ -149,13 +153,12 @@ int run(int argc, char **argv)
     const auto color_name = config["auto_buff"]["detect"]["common"]["color"].as<std::string>();
     if (color_name != "red" && color_name != "blue") throw std::invalid_argument("Detection color must be red or blue");
     const auto   color   = color_name == "red" ? auto_buff::EnemyColor::RED : auto_buff::EnemyColor::BLUE;
-    const double max_age = config["runtime"]["max_frame_age_ms"].as<double>(100);
     if (!std::isfinite(max_age) || max_age <= 0 || max_age > 1000)
         throw std::invalid_argument("max_frame_age_ms must be in (0,1000]");
 
     const auto output = tool::create_session_directory("output/profiling/gpu_live");
     third_party::MasLog::init(tool::utf8(output / "app.log"));
-    for (const auto *name : {"auto_buff.yaml", "hikcamera.yaml"})
+    for (const auto *name : {"auto_buff.yaml", "hikcamera.yaml", "executor.yaml"})
         std::filesystem::copy_file(config_path.parent_path() / name, output / name);
     const auto model_path = config_path.parent_path() / detect["model"].as<std::string>();
     ov::Core   core;
@@ -195,18 +198,16 @@ int run(int argc, char **argv)
 
     auto_buff::RmcsTracker tracker(config_path, "config/hikcamera.yaml");
     auto_buff::RuneShooter shooter(config_path);
-    auto_buff::DetectDebug detect_debug(!no_display &&
-                                        config["auto_buff"]["detect"]["common"]["debug"].as<bool>(false));
+    auto_buff::BuffDebug debug(config_path, !no_display);
+    const unsigned views = no_display ? 0 : auto_buff::BuffDebug::enabled_views(config);
     auto                  &display = rm_utils::Display::getInstance();
-    const unsigned         views   = no_display ? 0 : auto_buff::BuffDebug::configure_layout(config_path);
     if (no_display)
     {
-        tracker.disable_debug();
-        shooter.disable_debug();
+        debug.disable();
     }
     else
     {
-        display.start(config_path, output);
+        display.start(executor_path, output);
         display.select_layout("buff");
     }
 
@@ -221,9 +222,10 @@ int run(int argc, char **argv)
 
     auto camera = hardware::Camera::create("config/hikcamera.yaml");
     if (!camera->open()) throw std::runtime_error("Cannot open camera for profiling");
-    auto              &serial   = UserSerial::getInstance();
+    UserSerial serial;
     std::uint64_t      received = 0;
     std::exception_ptr serial_error;
+    hardware::PosePool poses(serial.dataTimeout());
     std::jthread       receiver(
         [&](std::stop_token stop)
         {
@@ -233,7 +235,7 @@ int run(int argc, char **argv)
             {
                 while (!stop.stop_requested() && !g_shutdown)
                 {
-                    serial.receiveSerial();
+                    serial.receiveSerial(poses);
                     std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 }
             }
@@ -244,7 +246,6 @@ int run(int argc, char **argv)
             }
         });
 
-    hardware::PoseHistory        poses;
     std::deque<int>              pending;
     std::optional<std::uint64_t> epoch;
     std::uint64_t                submitted = 0, processed = 0, tracked = 0, initialized_frames = 0;
@@ -262,7 +263,6 @@ int run(int argc, char **argv)
     while (!g_shutdown && milliseconds(started, Clock::now()) < duration * 1000)
     {
         display.poll();
-        serial.pollPose(poses);
         const auto current = serial.getVisionState();
         if (current.mode != previous.mode)
         {
@@ -293,30 +293,29 @@ int run(int argc, char **argv)
                 }
                 const auto   timestamp     = slot.camera.timestamp;
                 const double seconds       = std::chrono::duration<double>(timestamp.time_since_epoch()).count();
-                const auto   display_frame = views ? display.begin_frame(timestamp) : rm_utils::Display::Frame{};
                 const auto   tensor        = slot.request.get_output_tensor();
                 auto poses = auto_buff::decode_pose_output({tensor.data<const float>(), tensor.get_size()}, 6300,
                                                            slot.camera.frame.size(), slot.box.scale, slot.box.pad,
                                                            confidence, point_confidence, nms_distance);
                 auto_buff::YoloTiming timing;
-                auto                  observation =
+                auto                  detection =
                     auto_buff::make_pose_detection(poses, slot.camera.frame, refine == "rmcs_pixels", timing);
                 const auto mode =
                     slot.state.mode >= BIG_RUNE_RED ? auto_buff::RuneMode::big : auto_buff::RuneMode::small;
-                auto_buff::filter_rune_observations(observation, mode, slot.color);
-                detect_debug.draw(observation, slot.camera.frame);
-                boards              = observation.boards.size();
+                auto_buff::filter_rune_observations(detection, mode, slot.color);
+                boards              = detection.observation.boards.size();
                 const auto detected = Clock::now();
                 postprocess_ms      = milliseconds(collected, detected);
                 if (slot.pose)
                 {
                     tracker.set_imu_orientation(*slot.pose);
-                    const auto tracking   = tracker.update(observation, seconds, slot.camera.frame);
+                    const auto tracking   = tracker.update(detection.observation, seconds);
                     const auto tracked_at = Clock::now();
-                    if (tracking.initialized) shooter.update({Clock::now()});
-                    shooter.shoot(tracking, slot.camera.frame);
+                    const auto aimed = shooter.shoot(tracking, Clock::now());
                     track_ms    = milliseconds(detected, tracked_at);
                     shoot_ms    = milliseconds(tracked_at, Clock::now());
+                    debug.draw(timestamp, slot.camera.frame, detection.observation,
+                               auto_buff::BuffDebug::Tracking{tracking, aimed});
                     initialized = tracking.initialized;
                     status      = tracking.status;
                 }
@@ -324,7 +323,7 @@ int run(int argc, char **argv)
                 {
                     tracker.reset();
                     shooter.reset();
-                    auto_buff::BuffDebug::unavailable(slot.camera.frame, views, "Pose unavailable");
+                    debug.draw(timestamp, slot.camera.frame, detection.observation);
                 }
             }
             const auto finished = Clock::now();
@@ -370,7 +369,7 @@ int run(int argc, char **argv)
                 slot.state               = state;
                 slot.color               = selected_color;
                 slot.index               = submitted + 1;
-                slot.pose                = serial.awaitPose(poses, slot.camera.timestamp);
+                slot.pose                = poses.at(slot.camera.timestamp, hardware::PosePool::kPoseWait);
                 const auto prepare_start = Clock::now();
                 slot.box        = tool::prepare_profile_input(slot.camera.frame, slot.request.get_input_tensor());
                 slot.prepare_ms = milliseconds(prepare_start, Clock::now());

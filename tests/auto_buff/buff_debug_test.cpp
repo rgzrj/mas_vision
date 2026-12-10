@@ -31,20 +31,19 @@ TEST_MAIN
             cv::Mat image(240, 320, CV_8UC3, cv::Scalar(10, 20, 30));
             const auto original = image.clone();
             tests::FrameDetector detect(tests::traditional_config("red", YAML::Load("debug: true")));
-            TrackDebug track(true);
-            ShootDebug shoot(true);
+            const auto config_path = temporary.path / "auto_buff.yaml";
+            std::ofstream(config_path) << "auto_buff: {detect: {common: {debug: true}}, track: {debug: true}, shoot: {debug: true}}\n";
+            BuffDebug debug(config_path, false);
+            TrackResult tracking;
+            std::optional<RuneShooter::Aimed> aimed;
             for (int i = 0; i < 3; ++i)
             {
-                const auto display_frame = display.begin_frame(i / 50.);
+                const auto timestamp = rm_utils::Timestamp{} + std::chrono::milliseconds(i * 20);
                 const auto detection = tests::detect(detect, image, i / 50.);
-                detect.draw(detection);
-                track.draw({}, image);
-                shoot.draw({}, {}, image);
+                debug.draw(timestamp, image, detection.observation, BuffDebug::Tracking{tracking, aimed});
             }
-            {
-                const auto display_frame = display.begin_frame(3 / 50.);
-                BuffDebug::unavailable(image, 7, "Pose unavailable");
-            }
+            debug.draw(rm_utils::Timestamp{} + std::chrono::milliseconds(60), image, tests::detect(detect, image, .06).observation);
+            debug.mode_unavailable(rm_utils::Timestamp{} + std::chrono::milliseconds(80), image);
             tests::require(cv::norm(image, original, cv::NORM_INF) == 0, "Debug modified the camera buffer");
             display.shutdown();
             tests::require(std::filesystem::file_size(file) > 1024, "Debug recording is empty");

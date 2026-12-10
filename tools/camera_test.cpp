@@ -29,7 +29,7 @@ int main(int argc, char *argv[])
     {
         if (argc == 1 || std::string(argv[1]) == "--help")
         {
-            std::cout << "camera_test config/auto_buff.yaml [seconds=10] [--display]\n"
+            std::cout << "camera_test config/executor.yaml [seconds=10] [--display]\n"
                          "Uses input.camera_config and camera.backend; no detector or serial connection.\n";
             return 0;
         }

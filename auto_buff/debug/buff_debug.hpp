@@ -1,9 +1,13 @@
 #pragma once
 
 #include "rm_utils/display/display.hpp"
+#include "auto_buff/buff_types.hpp"
+#include "auto_buff/buff_shoot/rune_shooter.hpp"
 
 #include <chrono>
 #include <filesystem>
+#include <memory>
+#include <optional>
 #include <opencv2/core/mat.hpp>
 #include <string>
 #include <vector>
@@ -15,14 +19,26 @@ class Node;
 
 namespace auto_buff
 {
+struct TrackResult;
 // 管理打符调试窗口布局和实机单帧提交。
 class BuffDebug
 {
 public:
-    explicit BuffDebug(const std::filesystem::path &config);
+    explicit BuffDebug(const std::filesystem::path &config, bool realtime = true);
+    ~BuffDebug();
 
-    [[nodiscard]] rm_utils::Display::Frame begin_frame(std::chrono::steady_clock::time_point timestamp) const;
-    void pose_unavailable(const cv::Mat &image) const;
+    // 本帧结算结果的只读借用，仅在 draw 调用期间有效。
+    struct Tracking
+    {
+        const TrackResult &tracking;
+        const std::optional<RuneShooter::Aimed> &aimed;
+    };
+
+    // 无 tracking 时只绘制检测，并清理上一帧跟踪和火控；显示锁不跨算法计算或等待。
+    void draw(std::chrono::steady_clock::time_point timestamp, const cv::Mat &image,
+              const RuneObservation &detection, std::optional<Tracking> tracking = std::nullopt);
+    void disable() noexcept { views_ = 0; }
+    void mode_unavailable(std::chrono::steady_clock::time_point timestamp, const cv::Mat &image = {}) const;
 
     /**
      * @brief 读取各模块的图像调试开关
@@ -32,19 +48,13 @@ public:
     static unsigned enabled_views(const YAML::Node &config);
 
     /**
-     * @brief 从配置文件读取调试开关，并注册实机窗口布局
-     * @param config_path 打符配置文件路径
-     * @return 已启用的窗口位掩码，供当前帧的显示控制使用
-     */
-    static unsigned configure_layout(const std::filesystem::path &config_path);
-
-    /**
      * @brief 根据已启用的窗口设置布局
      * @param views enabled_views 返回的窗口位掩码
      * @param realtime true 注册实机布局，false 直接设置独立回放布局
      */
     static void configure_layout(unsigned views, bool realtime);
 
+private:
     /**
      * @brief 缺少姿态或模式未启用时，清除上一帧叠图并显示当前状态
      * @param image 当前帧 BGR 图像
@@ -56,8 +66,10 @@ public:
     static void unavailable(const cv::Mat &image, unsigned views, const std::string &status,
                             bool include_detect = false);
 
-private:
+    [[nodiscard]] rm_utils::Display::Frame begin_frame(std::chrono::steady_clock::time_point timestamp) const;
+    struct Impl;
     unsigned views_;
+    std::unique_ptr<Impl> impl_;
 };
 
 // 各绘制子类共用窗口开关、FPS 统计和图元提交。

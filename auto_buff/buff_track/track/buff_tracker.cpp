@@ -18,7 +18,6 @@ RmcsTracker::RmcsTracker(const std::filesystem::path &config_path, const std::fi
 RmcsTracker::RmcsTracker(const std::filesystem::path &camera_config, const YAML::Node &settings)
     : camera_(camera_config)
 {
-    track_debug_.set_enabled(settings["debug"].as<bool>(false));
     // 丢失计时和显示预测时长分开配置，均使用媒体/曝光时间，而非循环运行耗时。
     timeout_ = settings["lost_timeout_s"].as<double>(1.5);
     horizon_ = settings["prediction_seconds"].as<double>(.1);
@@ -72,7 +71,7 @@ void RmcsTracker::reset()
     color_          = EnemyColor::UNKNOWN;
 }
 
-TrackResult RmcsTracker::update_model(const BuffDetector::Detection &detection, double seconds)
+TrackResult RmcsTracker::update(const RuneObservation &detection, double seconds)
 {
     if (!std::isfinite(seconds) || seconds < 0)
         throw std::runtime_error("Invalid media timestamp");
@@ -111,7 +110,7 @@ TrackResult RmcsTracker::update_model(const BuffDetector::Detection &detection, 
     }
     const auto stamp =
         rm_utils::Timestamp{} + std::chrono::duration_cast<rm_utils::Duration>(std::chrono::duration<double>(seconds));
-    // 公共 BuffDetector::Detection 只在适配层转换一次；模型只消费 R 和符板的几何观测。
+    // 纯二维观测只在适配层转换一次；模型只消费 R 和符板的几何观测。
     std::vector<auto_buff::RuneIcon> icons;
     std::vector<auto_buff::RuneBullseye> bullseyes;
     for (const auto &marker : detection.markers)
@@ -241,13 +240,6 @@ TrackResult RmcsTracker::update_model(const BuffDetector::Detection &detection, 
     // 未来投影只修改状态副本，直接复用当前相机参数。
     result.future = auto_buff::predict_rune_features(result.state, horizon_, camera_.camera_matrix(),
                                                      camera_.distort_coeffs(), camera_.camera_to_world());
-    return result;
-}
-
-TrackResult RmcsTracker::update(const BuffDetector::Detection &detection, double seconds, const cv::Mat &image)
-{
-    auto result = update_model(detection, seconds);
-    track_debug_.draw(result, image);
     return result;
 }
 

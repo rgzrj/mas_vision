@@ -1,7 +1,9 @@
 #include "session.hpp"
 #include "rm_utils/io/media_reader.hpp"
+#include "mas_log.hpp"
 #include <fstream>
 #include <stdexcept>
+#include <string_view>
 namespace app
 {
 // 把一套算法的配置和资源复制到录制目录，回放时沿用录制当时的模型与标定。
@@ -53,12 +55,45 @@ void save_recording_snapshot(const std::filesystem::path &path, const YAML::Node
         throw std::runtime_error("Cannot save session configuration");
 }
 // 独立录制器统一保存armor/buff两套配置；公共设备配置只复制一次。
-void save_session_configs(const std::filesystem::path &config_dir, const std::filesystem::path &output)
+void save_session_configs(const std::filesystem::path &config_dir, const std::filesystem::path &output,
+                          bool require_buff)
 {
+    std::filesystem::create_directories(output);
+    std::filesystem::copy_file(config_dir / "executor.yaml", output / "executor.yaml");
     for (const auto *name : {"auto_aim.yaml", "auto_buff.yaml"})
     {
         const auto path = config_dir / name;
-        save_recording_snapshot(path, YAML::LoadFile(path.string()), output, true);
+        const bool buff = std::string_view(name) == "auto_buff.yaml";
+        const bool optional = buff && !require_buff;
+        if (optional && !std::filesystem::exists(path))
+        {
+            MAS_LOG_WARN("Optional buff snapshot omitted: missing {}", tool::utf8(path));
+            continue;
+        }
+        const auto config = YAML::LoadFile(path.string());
+        const auto key = buff ? "auto_buff" : "auto_aim";
+        if (!config[key].IsMap())
+            throw std::runtime_error(std::string(key) + " must be a map in " + tool::utf8(path));
+        if (buff)
+        {
+            const auto backend = config["auto_buff"]["detect"]["backend"].as<std::string>("traditional");
+            if (backend != "traditional" && backend != "yolo")
+                throw std::runtime_error("Buff backend must be traditional or yolo");
+            if (optional && backend == "yolo")
+            {
+                const auto model = std::filesystem::absolute(config_dir / tool::from_utf8(
+                    config["auto_buff"]["detect"]["yolo"]["model"].as<std::string>()));
+                auto weights = model;
+                weights.replace_extension(".bin");
+                if (!std::filesystem::exists(model) ||
+                    (model.extension() == ".xml" && !std::filesystem::exists(weights)))
+                {
+                    MAS_LOG_WARN("Optional buff snapshot omitted: model/weights missing for {}", tool::utf8(model));
+                    continue;
+                }
+            }
+        }
+        save_recording_snapshot(path, config, output, true);
     }
 }
 } // namespace app

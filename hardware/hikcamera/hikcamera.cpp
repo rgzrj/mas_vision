@@ -193,7 +193,8 @@ bool hardware::HikCamera::openDevice()
         }
     }
 
-    nRet = MV_CC_CreateHandle(&handle, pDeviceInfo);
+    // 关闭句柄日志；初始化、枚举等全局日志由部署时的 SDK 日志配置关闭。
+    nRet = MV_CC_CreateHandleWithoutLog(&handle, pDeviceInfo);
     if (MV_OK != nRet)
     {
         MAS_LOG_ERROR("Create Handle fail! nRet 0x{0:x}", nRet);

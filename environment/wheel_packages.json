@@ -1,0 +1,74 @@
+[
+  {
+    "path": "environment/wheels/x86_64/cp310/openvino-2026.4.1-22982-cp310-cp310-manylinux_2_28_x86_64.whl",
+    "url": "https://files.pythonhosted.org/packages/c4/57/b2d53cfb56be03449a95df18a76fe443ae94b16b3ae15128ca65e08dcd91/openvino-2026.4.1-22982-cp310-cp310-manylinux_2_28_x86_64.whl",
+    "sha256": "47dcccbab40a23aed1dc4af7c43a9c813cc61f684d66498e1627d407d5f2770b",
+    "source": "PyPI publisher file digest"
+  },
+  {
+    "path": "environment/wheels/x86_64/cp312/openvino-2026.4.1-22982-cp312-cp312-manylinux_2_28_x86_64.whl",
+    "url": "https://files.pythonhosted.org/packages/ec/3a/2a173ac1ad749ff0b041788eefc1ade0d410231fedfc43f77474f3b806cc/openvino-2026.4.1-22982-cp312-cp312-manylinux_2_28_x86_64.whl",
+    "sha256": "6b4375c17ddcac83a5180349e2e2bb811185c261066e2a920659892d58ef0e3b",
+    "source": "PyPI publisher file digest"
+  },
+  {
+    "path": "environment/wheels/aarch64/cp310/openvino-2026.4.1-22982-cp310-cp310-manylinux_2_35_aarch64.whl",
+    "url": "https://files.pythonhosted.org/packages/ef/07/16113c677dfc391dd606b8b537fa1198fee0277a9b0d3c4c4394677399fd/openvino-2026.4.1-22982-cp310-cp310-manylinux_2_35_aarch64.whl",
+    "sha256": "c9fed6c278b3f0314a53b4366fe8811bd784f24a60335b318dff1e3ae3bbb5c0",
+    "source": "PyPI publisher file digest"
+  },
+  {
+    "path": "environment/wheels/aarch64/cp312/openvino-2026.4.1-22982-cp312-cp312-manylinux_2_35_aarch64.whl",
+    "url": "https://files.pythonhosted.org/packages/b2/d7/390c0ec5b81b6e089b012aaba6a2dc14f3ac7c52bfd78d10f074e72616ab/openvino-2026.4.1-22982-cp312-cp312-manylinux_2_35_aarch64.whl",
+    "sha256": "82efccb2f9f1bdc7e5a1996e05a3b719ebff9232dd54b44150d6d2e983a86b7d",
+    "source": "PyPI publisher file digest"
+  },
+  {
+    "path": "environment/wheels/x86_64/cp310/numpy-2.2.6-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+    "url": "https://files.pythonhosted.org/packages/b4/63/3de6a34ad7ad6646ac7d2f55ebc6ad439dbbf9c4370017c50cf403fb19b5/numpy-2.2.6-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+    "sha256": "fc7b73d02efb0e18c000e9ad8b83480dfcd5dfd11065997ed4c6747470ae8915",
+    "source": "PyPI publisher file digest"
+  },
+  {
+    "path": "environment/wheels/x86_64/cp312/numpy-2.2.6-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+    "url": "https://files.pythonhosted.org/packages/8c/3d/1e1db36cfd41f895d266b103df00ca5b3cbe965184df824dec5c08c6b803/numpy-2.2.6-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+    "sha256": "fd83c01228a688733f1ded5201c678f0c53ecc1006ffbc404db9f7a899ac6249",
+    "source": "PyPI publisher file digest"
+  },
+  {
+    "path": "environment/wheels/aarch64/cp310/numpy-2.2.6-cp310-cp310-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
+    "url": "https://files.pythonhosted.org/packages/eb/17/96a3acd228cec142fcb8723bd3cc39c2a474f7dcf0a5d16731980bcafa95/numpy-2.2.6-cp310-cp310-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
+    "sha256": "efd28d4e9cd7d7a8d39074a4d44c63eda73401580c5c76acda2ce969e0a38e83",
+    "source": "PyPI publisher file digest"
+  },
+  {
+    "path": "environment/wheels/aarch64/cp312/numpy-2.2.6-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
+    "url": "https://files.pythonhosted.org/packages/f8/35/8c80729f1ff76b3921d5c9487c7ac3de9b2a103b1cd05e905b3090513510/numpy-2.2.6-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
+    "sha256": "f2618db89be1b4e05f7a1a847a9c1c0abd63e63a1607d892dd54668dd92faf87",
+    "source": "PyPI publisher file digest"
+  },
+  {
+    "path": "environment/wheels/x86_64/cp310/openvino_telemetry-2026.5.1-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/ce/1b/9d0d1df4de2a1980a79568a7f2609a75c905112b6af3bd184ae5e548696e/openvino_telemetry-2026.5.1-py3-none-any.whl",
+    "sha256": "84f5bebf40a70fd442c78fdd7b2c62087cee05594610c538c85917819a6a65cf",
+    "source": "PyPI publisher file digest"
+  },
+  {
+    "path": "environment/wheels/x86_64/cp312/openvino_telemetry-2026.5.1-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/ce/1b/9d0d1df4de2a1980a79568a7f2609a75c905112b6af3bd184ae5e548696e/openvino_telemetry-2026.5.1-py3-none-any.whl",
+    "sha256": "84f5bebf40a70fd442c78fdd7b2c62087cee05594610c538c85917819a6a65cf",
+    "source": "PyPI publisher file digest"
+  },
+  {
+    "path": "environment/wheels/aarch64/cp310/openvino_telemetry-2026.5.1-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/ce/1b/9d0d1df4de2a1980a79568a7f2609a75c905112b6af3bd184ae5e548696e/openvino_telemetry-2026.5.1-py3-none-any.whl",
+    "sha256": "84f5bebf40a70fd442c78fdd7b2c62087cee05594610c538c85917819a6a65cf",
+    "source": "PyPI publisher file digest"
+  },
+  {
+    "path": "environment/wheels/aarch64/cp312/openvino_telemetry-2026.5.1-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/ce/1b/9d0d1df4de2a1980a79568a7f2609a75c905112b6af3bd184ae5e548696e/openvino_telemetry-2026.5.1-py3-none-any.whl",
+    "sha256": "84f5bebf40a70fd442c78fdd7b2c62087cee05594610c538c85917819a6a65cf",
+    "source": "PyPI publisher file digest"
+  }
+]

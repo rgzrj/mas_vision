@@ -1,12 +1,14 @@
 #include "armor_pipeline.hpp"
 #include "runtime/command/vision_command.hpp"
-#include "hardware/serial/user_serial.hpp"
+#include "mas_log.hpp"
+
+#include <opencv2/core/base.hpp>
+#include <stdexcept>
 
 namespace runtime
 {
-ArmorPipeline::ArmorPipeline(const std::filesystem::path &config, VisionCommand &commands,
-                             std::chrono::steady_clock::duration max_age)
-    : commands_(commands), max_age_(max_age), detector_(config.string()),
+ArmorPipeline::ArmorPipeline(const std::filesystem::path &config, VisionCommand &commands, const hardware::PosePool &poses)
+    : commands_(commands), poses_(poses), detector_(config.string()),
       tracker_(config.string(), (config.parent_path() / "hikcamera.yaml").string()), shooter_(config.string()),
       debug_(config)
 {
@@ -14,61 +16,71 @@ ArmorPipeline::ArmorPipeline(const std::filesystem::path &config, VisionCommand 
 
 void ArmorPipeline::reset(bool blue)
 {
-    pending_.reset();
+    detector_.ArmorDetector_Set_Color(blue ? auto_aim::EnemyColor::BLUE : auto_aim::EnemyColor::RED);
     tracker_.reset();
     shooter_.reset();
-    detector_.ArmorDetector_Set_Color(blue ? auto_aim::EnemyColor::BLUE : auto_aim::EnemyColor::RED);
 }
 
-bool ArmorPipeline::submit(CameraFrame camera, VisionState state)
+void ArmorPipeline::mode_unavailable(std::chrono::steady_clock::time_point timestamp)
 {
-    if (pending_) return false;
-    auto armors = detector_.ArmorDetect(camera.frame);
-    // 先完成检测再等待姿态后点，用检测耗时吸收串口样本到达延迟。
-    pending_.emplace(Pending{{std::move(camera), state},
-                             std::move(armors),
-                             std::chrono::steady_clock::now() + std::chrono::milliseconds(5)});
-    return true;
+    debug_.mode_unavailable(timestamp);
 }
 
-void ArmorPipeline::poll(UserSerial &serial, hardware::PoseHistory &poses)
+void ArmorPipeline::process(FrameContext frame)
 {
-    if (!pending_) return;
-    const auto &frame = pending_->frame;
-    if (!frame.valid(commands_, max_age_))
+    try
     {
-        pending_.reset();
-        return;
-    }
-    const auto pose = serial.poseAt(poses, frame.camera.timestamp);
-    if (!pose && serial.isQuaternionValid() &&
-        poses.latest_timestamp().value_or(std::chrono::steady_clock::time_point{}) < frame.camera.timestamp &&
-        std::chrono::steady_clock::now() < pending_->pose_deadline)
-        return;
+        auto armors = detector_.ArmorDetect(frame.camera.frame);
+        // 检测期间帧可能失效，提前丢弃，避免继续等待姿态。
+        if (!commands_.validate_frame(frame)) return;
+        const auto pose = poses_.at(frame.camera.timestamp, hardware::PosePool::kPoseWait);
+        // 等待姿态期间模式可能切换、帧可能过期，更新跟踪与火控前再次校验。
+        if (!commands_.validate_frame(frame)) return;
 
-    // 仅在结算时持有显示帧锁；等待姿态或模式切换丢帧时不发布残帧。
-    const auto display_frame = debug_.begin_frame(frame.camera.timestamp);
-    detector_.draw(frame.camera.frame);
-    if (pose)
-    {
-        tracker_.armor_pose().set_R_gimbal2world(*pose);
-        const auto target = tracker_.track(pending_->armors, frame.camera.timestamp, frame.camera.frame);
-        const auto aimed  = shooter_.shoot(target, frame.camera.timestamp, tracker_.armor_pose().Get_R_gimbal2world(),
-                                           std::chrono::steady_clock::now(), frame.camera.frame);
-        if (aimed.found)
-            commands_.submit(frame.state, frame.camera.timestamp, max_age_,
-                             {true, aimed.aim_yaw, aimed.aim_pitch, std::uint8_t(aimed.should_shoot)});
+        if (pose)
+        {
+            tracker_.set_imu_orientation(*pose);
+            const auto target = tracker_.track(armors, frame.camera.timestamp, frame.camera.frame);
+            const auto aimed  = shooter_.shoot(target, frame.camera.timestamp, tracker_.armor_pose().Get_R_gimbal2world(),
+                                                std::chrono::steady_clock::now());
+            debug_.draw(frame.camera.timestamp, frame.camera.frame, detector_,
+                         auto_aim::ArmorDebug::Tracking{tracker_, shooter_, target, aimed, armors});
+            if (aimed.found)
+                commands_.submit(frame.state, frame.camera.timestamp,
+                                {true, aimed.aim_yaw, aimed.aim_pitch, std::uint8_t(aimed.should_shoot)});
+            else
+                commands_.clear(frame.state);
+        }
         else
+        {
+            tracker_.reset();
+            shooter_.reset();
+            debug_.draw(frame.camera.timestamp, frame.camera.frame, detector_);
             commands_.clear(frame.state);
+        }
+        ++frames_;
     }
-    else
+    catch (const cv::Exception &error)
     {
-        tracker_.reset();
-        shooter_.reset();
-        debug_.pose_unavailable(frame.camera.frame);
-        commands_.clear(frame.state);
+        handle_frame_failure(frame.state, error);
     }
-    ++frames_;
-    pending_.reset();
+    catch (const std::runtime_error &error)
+    {
+        handle_frame_failure(frame.state, error);
+    }
+    catch (...)
+    {
+        commands_.clear(frame.state);
+        throw;
+    }
+}
+
+void ArmorPipeline::handle_frame_failure(VisionState source, const std::exception &error)
+{
+    // 显示帧已按栈展开取消；只重置本管线，检测器颜色设置继续沿用。
+    commands_.clear(source);
+    MAS_LOG_ERROR("Armor frame failed; tracking reset: {}", error.what());
+    tracker_.reset();
+    shooter_.reset();
 }
 } // namespace runtime

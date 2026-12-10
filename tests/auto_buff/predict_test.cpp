@@ -81,7 +81,7 @@ void check_tracker_sine_prediction() {
         const double time = i / 80.;
         // synthetic 的参数只控制几何转角；曝光时间仍使用真实 time，不把相位当时间。
         const auto observation = tests::synthetic((truth(time) - .3) / .8, tests::intrinsics);
-        result = tracker.update(observation, time, image);
+        result = tracker.update(observation, time);
         tests::require(result.initialized, "RMCS lost the known sine-motion target");
     }
     tests::require(result.state.sine_valid, "RMCS EKF phase did not reach the robust sine fitter");

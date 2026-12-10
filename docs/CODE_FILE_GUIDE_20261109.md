@@ -6,7 +6,7 @@
 
 覆盖当前源码、头文件、构建脚本、运行配置与训练侧代码文件。每个文件单独一行，头文件与实现分开说明。
 
-范围：当前自有运行代码、可选测试、构建/环境、配置、MAS 日志包装、两个单头库入口，以及 rm 中的 Python/启动脚本/参考源码。third_party/rerun/sdk、third_party/tracy、.deps 的外部库内部源码按库说明；build*、output、tests/output、tests/data、数据集图片/标签和依赖归档不是生产源码，不混入逐文件表。
+范围：当前自有运行代码、可选测试、构建/环境、配置、MAS 日志包装、两个单头库入口，以及 rm 中的 Python/启动脚本/参考源码。third_party/rerun/sdk、third_party/tracy 和用户目录中的外部库内部源码按库说明；build*、output、tests/output、tests/data、数据集图片/标签和依赖归档不是生产源码，不混入逐文件表。
 
 “不进入主流程”不等于无用；历史训练脚本、平台随库文件和供 MAS 合并的公共接口不能据此直接删除。审查未运行训练或访问设备。
 
@@ -370,7 +370,7 @@
 | third_party/tracy/ | Tracy 第三方客户端/分析工具源码；项目构建 TracyClient，运行采集受 tracy_debug 控制。 |
 | SDL2 系统包 | 当前以 find_package(SDL2 CONFIG) 查找和链接，没有把 SDL SDK 源码复制进 third_party。 |
 | environment/archives/、environment/sources/ | 已下载依赖的源码归档/交付资源；由构建脚本定位，不是业务算法。 |
-| .deps/ | 本地第三方依赖、旧 Windows 运行库/试验桥接等；现行 CMake 只使用显式命中的内容，不会递归编译全部。 |
+| 用户目录 mas-vision/dependencies/ | 本机解压源码、构建缓存和安装结果；不位于工程根目录，CMake 按明确路径使用。 |
 | rm/ 的图片、标签、模型配置及归档 | 训练/标注侧数据；上表列出其中 Python 的用途，但不属于实机分层。 |
 | tests/data/ | 测试输入；生产程序仅在配置显式引用时读取。 |
 | output/ | 当前实机、采集、离线、回放和测速输出；不进入生产构建。 |

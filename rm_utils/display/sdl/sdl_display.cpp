@@ -366,7 +366,10 @@ void SdlDisplay::poll(tool::PlaybackControl *playback, const std::function<void(
         order      = names_;
         layout_set = layout_set_;
         for (const auto &name : closed_names_)
+        {
             images.erase(name);
+            std::erase(order, name);
+        }
     }
 
     if (!layout_set)
@@ -376,6 +379,13 @@ void SdlDisplay::poll(tool::PlaybackControl *playback, const std::function<void(
         std::sort(order.begin(), order.end());
     }
 
+    // 布局停用只隐藏窗口；用户手动关闭的名称已从 order 排除，不因切换重新打开。
+    if (layout_set)
+        for (auto &[name, view] : windows_)
+            if (std::find(order.begin(), order.end(), name) == order.end() &&
+                (SDL_GetWindowFlags(view.window) & SDL_WINDOW_SHOWN))
+                SDL_HideWindow(view.window);
+
     for (const auto &name : order)
     {
         const auto found = images.find(name);
@@ -384,6 +394,8 @@ void SdlDisplay::poll(tool::PlaybackControl *playback, const std::function<void(
         const auto &panel = found->second;
         auto &view        = windows_[name];
         prepare_window(view, name, panel);
+        if (!(SDL_GetWindowFlags(view.window) & SDL_WINDOW_SHOWN))
+            SDL_ShowWindow(view.window);
         render(view, panel); // 已释放提交锁；纹理上传、缩放及绘制均由主线程完成。
     }
 }

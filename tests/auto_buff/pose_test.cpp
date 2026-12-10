@@ -95,8 +95,8 @@ static void check_big_activated(const std::filesystem::path &camera_yaml)
             cv::fillPoly(image, std::vector<std::vector<cv::Point>>{polygon}, {0, 0, 255});
             YoloTiming timing;
             auto detection = make_pose_detection({raw}, image, false, timing);
-            require(detection.light_arms.size() == 1, "YOLO light-arm adapter rejected a valid arm");
-            return RenderedArm{raw, std::move(detection.light_arms.front())};
+            require(detection.observation.light_arms.size() == 1, "YOLO light-arm adapter rejected a valid arm");
+            return RenderedArm{raw, std::move(detection.observation.light_arms.front())};
         };
         // Deliberately not a 72-degree multiple in scenario 1: fitting must follow the measured rod.
         // 覆盖正负 pi 附近，检查换轴后转角正方向与分支边界保持一致。
@@ -152,13 +152,13 @@ static void check_big_activated(const std::filesystem::path &camera_yaml)
             YoloTiming timing;
             auto blank_arm =
                 make_pose_detection({rendered.raw}, cv::Mat::zeros(image.size(), image.type()), false, timing);
-            require(blank_arm.light_arms.size() == 1 && blank_arm.light_arms[0].contour.empty(),
+            require(blank_arm.observation.light_arms.size() == 1 && blank_arm.observation.light_arms[0].contour.empty(),
                     "Blank ROI acquired a measured lamp contour");
             auto occluded_image = image.clone();
             const auto lamp_box = cv::boundingRect(arm.contour);
             cv::rectangle(occluded_image, {lamp_box.x, lamp_box.y, lamp_box.width / 2, lamp_box.height}, {}, -1);
             const auto occluded = make_pose_detection({rendered.raw}, occluded_image, false, timing);
-            require(occluded.light_arms.empty() || reconstruct_big_activated(occluded.light_arms, intrinsic, distortion,
+            require(occluded.observation.light_arms.empty() || reconstruct_big_activated(occluded.observation.light_arms, intrinsic, distortion,
                                                                              camera_transform, {}, pose, boards)
                                                        .empty(),
                     "Heavily occluded silhouette produced a reliable-looking board center");
@@ -201,14 +201,14 @@ static void check_big_activated(const std::filesystem::path &camera_yaml)
             for (bool refine : {false, true})
             {
                 auto detection = make_pose_detection({seed, rendered.raw}, image, refine, timing);
-                require(detection.light_arms[0].arm_points == arm.arm_points,
+                require(detection.observation.light_arms[0].arm_points == arm.arm_points,
                         "Contour extraction overwrote semantic arm points");
                 filter_rune_observations(detection, RuneMode::big, auto_buff::EnemyColor::RED);
                 RmcsTracker tracker(camera_yaml, YAML::Node{});
-                const auto initialized = tracker.update(detection, 0, image);
+                const auto initialized = tracker.update(detection.observation, 0);
                 require(initialized.initialized && initialized.geometry_boards.size() == 1,
                         "Three-class detect/pose/RMCS integration failed under the refinement switch");
-                const auto updated = tracker.update(detection, .02, image);
+                const auto updated = tracker.update(detection.observation, .02);
                 require(std::count(updated.state.inactive.begin(), updated.state.inactive.end(), true) == 1,
                         "Derived active center created an extra pending blade");
                 require(updated.initialized &&
@@ -222,7 +222,7 @@ static void check_big_activated(const std::filesystem::path &camera_yaml)
                         "Original RMCS correct() did not consume the derived active center");
                 const auto only_arm = make_pose_detection({rendered.raw}, image, refine, timing);
                 RmcsTracker uninitialized(camera_yaml, YAML::Node{});
-                require(!uninitialized.update(only_arm, 0, image).initialized,
+                require(!uninitialized.update(only_arm.observation, 0).initialized,
                         "An activated arm initialized RMCS without a pending board");
             }
         }
@@ -266,12 +266,12 @@ int main()
             const auto &intrinsic        = pose_camera.camera_matrix();
             const auto &distortion       = pose_camera.distort_coeffs();
             const auto &camera_transform = pose_camera.camera_to_world();
-            auto observation             = tests::synthetic(0, tests::intrinsics);
+            const auto seed_observation  = tests::synthetic(0, tests::intrinsics);
             // 按新模型的 top/left/R/right/bottom 编码，再走生产解码与公共观测转换。
             // 验证五点中的 R 不会被误当成板心，RMCS 的 PnP 无需分辨权重来源。
-            const auto &pending = observation.boards.front();
+            const auto &pending = seed_observation.boards.front();
             const std::array<cv::Point2d, 5> points{pending.corners[0], pending.corners[1],
-                                                    observation.markers.front().center, pending.corners[3],
+                                                    seed_observation.markers.front().center, pending.corners[3],
                                                     pending.corners[2]};
             std::vector<float> raw(18);
             raw[0] = .99f;
@@ -286,21 +286,21 @@ int main()
             }
             const auto decoded = auto_buff::decode_pose_output(raw, 1, image.size(), 1, {}, .25, .8, 30);
             auto_buff::YoloTiming timing;
-            observation = auto_buff::make_pose_detection(decoded, image, false, timing);
+            auto observation = auto_buff::make_pose_detection(decoded, image, false, timing);
             auto_buff::filter_rune_observations(observation, auto_buff::RuneMode::small, auto_buff::EnemyColor::RED);
-            require(observation.markers.size() == 1 && observation.boards.size() == 1 &&
-                        observation.boards.front().features_valid,
+            require(observation.observation.markers.size() == 1 && observation.observation.boards.size() == 1 &&
+                        observation.observation.boards.front().features_valid,
                     "SZU five-point protocol failed before PnP");
             // 指定红色检测后，无色 R 应配合红色待击板建立模型。
             auto_buff::RmcsTracker tracker(camera_yaml, YAML::Node{});
-            const auto tracked = tracker.update(observation, 0, image);
+            const auto tracked = tracker.update(observation.observation, 0);
             require(tracked.initialized && tracked.color == auto_buff::EnemyColor::RED,
                     "YOLO red selection prevented RMCS initialization with a real red board");
             std::vector<auto_buff::RuneIcon> icons;
             std::vector<auto_buff::RuneBullseye> boards;
-            for (const auto &marker : observation.markers)
+            for (const auto &marker : observation.observation.markers)
                 icons.push_back({cv::Point2d(marker.center), marker.score});
-            for (const auto &board : observation.boards)
+            for (const auto &board : observation.observation.boards)
             {
                 auto_buff::RuneBullseye target{};
                 target.center = cv::Point2d(board.center);

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "auto_buff/buff_detect/buff_detector.hpp"
+#include "auto_buff/buff_types.hpp"
 #include "rm_utils/clock.hpp"
 #include <Eigen/Geometry>
 #include <opencv2/calib3d.hpp>
@@ -17,12 +17,12 @@ inline rm_utils::Timestamp stamp(double seconds)
 }
 
 // 已知符中心 (5,0,0) m、半径 0.7 m、角速度 0.8 rad/s；直接投影生成观测，不经过检测器。
-inline auto_buff::BuffDetector::Detection
+inline auto_buff::RuneObservation
 synthetic(double time, const std::array<double, 9> &intrinsics,
           const Eigen::Quaterniond &gimbal_orientation = Eigen::Quaterniond::Identity(),
           const Eigen::Vector3d &camera_translation    = Eigen::Vector3d::Zero())
 {
-    auto_buff::BuffDetector::Detection result;
+    auto_buff::RuneObservation result;
     cv::Mat k(3, 3, CV_64F, const_cast<double *>(intrinsics.data()));
     Eigen::Matrix3d camera_zero;
     camera_zero << 0, 0, 1, -1, 0, 0, 0, -1, 0;

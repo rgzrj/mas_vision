@@ -36,9 +36,6 @@ int main(int argc, char *argv[])
             throw std::runtime_error("Cannot create detector");
         auto_buff::RmcsTracker tracker(config, config.parent_path() / "hikcamera.yaml");
         auto_buff::RuneShooter shooter(config);
-        detector->disable_debug();
-        tracker.disable_debug();
-        shooter.disable_debug();
         const auto output = tool::create_session_directory("output/profiling");
         tool::PerformanceLog log(output / "performance.csv");
         const auto began = rm_utils::Clock::now();
@@ -48,18 +45,16 @@ int main(int argc, char *argv[])
             const double seconds = std::chrono::duration<double>(start - began).count();
             if (!detector->submit(frame.image, seconds))
                 throw std::runtime_error("Previous frame was not collected");
-            auto observation = detector->collect();
-            while (!observation)
+            auto detection = detector->collect();
+            while (!detection)
             {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                observation = detector->collect();
+                detection = detector->collect();
             }
             const auto detected = rm_utils::Clock::now();
-            const auto tracking = tracker.update(*observation, seconds, frame.image);
+            const auto tracking = tracker.update(detection->observation, seconds);
             const auto tracked  = rm_utils::Clock::now();
-            if (tracking.initialized)
-                shooter.update({tracking.timestamp});
-            shooter.shoot(tracking, frame.image);
+            shooter.shoot(tracking, tracking.timestamp);
             const auto finished = rm_utils::Clock::now();
             log.write(i, {rm_utils::elapsed_ms(start, detected), rm_utils::elapsed_ms(detected, tracked),
                           rm_utils::elapsed_ms(tracked, finished), rm_utils::elapsed_ms(start, finished)});

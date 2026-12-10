@@ -56,12 +56,12 @@ int main()
             const_cast<rm_utils::ExtendedKalmanFilter &>(hidden.ekf()).x[7] = 4;
             modules.shooter.reset();
             const auto fallback = modules.shooter.shoot(hidden, time, Eigen::Matrix3d::Identity(), time);
-            tests::require(fallback.found && modules.shooter.debug_aim_point.valid &&
-                               modules.shooter.debug_aim_point.mode == auto_aim::AimMode::COMING,
+            tests::require(fallback.found && modules.shooter.aim_point().valid &&
+                               modules.shooter.aim_point().mode == auto_aim::AimMode::COMING,
                            "Copied shooter did not handle an empty visible-candidate list");
             modules.shooter.reset();
             const auto lost = modules.shooter.shoot(std::nullopt, time, Eigen::Matrix3d::Identity(), time);
-            tests::require(!lost.found && !lost.should_shoot && !modules.shooter.debug_aim_point.valid,
+            tests::require(!lost.found && !lost.should_shoot && !modules.shooter.aim_point().valid,
                            "Copied shooter retained a valid target after reset");
             std::ofstream csv(temporary.path / "frames.csv");
             tool::write_metadata_header(csv);
@@ -83,7 +83,6 @@ int main()
             config["input"]["type"]            = "paired";
             config["input"]["path"]            = "images";
             config["input"]["frames_csv"]      = "frames.csv";
-            config["algorithm_config"]         = "auto_aim.yaml";
             config["output"]["directory"]      = "paired_output";
             config["playback"]["speed"]        = 0;
             config["playback"]["display"]      = false;

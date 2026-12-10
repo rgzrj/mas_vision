@@ -187,6 +187,18 @@ int main(int argc, char **argv)
         require(visible_windows() == 2 && !(SDL_GetWindowFlags(tw) & SDL_WINDOW_SHOWN) &&
                     capture(sw).at<cv::Vec3b>(200, 20) == cv::Vec3b(10, 20, 30),
                 "Closed window reopened or blocked the remaining windows");
+        display.layout({});
+        display.poll();
+        require(visible_windows() == 0, "Empty inactive layout retained stale windows");
+        display.layout({{"detect", 128}, {"track", 320}, {"shoot", 288}});
+        {
+            const auto display_frame = display.begin_frame(1.04);
+            for (const auto *name : {"detect", "track", "shoot"})
+                display.display_add(name, detect, {}, {}, {}, 320);
+        }
+        display.poll();
+        require(visible_windows() == 2 && !(SDL_GetWindowFlags(tw) & SDL_WINDOW_SHOWN),
+                "Layout recovery failed or reopened a manually closed window");
         const auto key = [&](SDL_Keycode value)
         {
             SDL_Event event{};

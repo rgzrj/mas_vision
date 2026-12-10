@@ -3,13 +3,11 @@
 
 #include "armor_target.hpp"
 #include "plotter.hpp"
-#include "auto_aim/debug/visualize/shoot_debug.hpp"
 
 #include <Eigen/Dense>
 #include <chrono>
 #include <cstdint>
 #include <memory>
-#include <opencv2/core/mat.hpp>
 #include <optional>
 #include <string>
 
@@ -51,10 +49,8 @@ class ArmorShoot
 
     void reset();
     
-    void disable_debug() noexcept
-    {
-        shoot_debug_.set_enabled(false);
-    }
+    // 本帧最终选中的瞄准点；下次 shoot/reset 后更新，不允许外部改写。
+    const AimPoint &aim_point() const noexcept { return aim_point_; }
 
     /**
      * @brief 计算发射指令
@@ -67,10 +63,7 @@ class ArmorShoot
      *              包括 yaw、pitch 和发射建议。图像绘制由独立调试层负责
      */
     AimResult shoot(const std::optional<Target> &target, std::chrono::steady_clock::time_point timestamp,
-                    const Eigen::Matrix3d &R_gimbal2world, std::chrono::steady_clock::time_point processing_time,
-                    const cv::Mat &bgr_img = {});
-
-    AimPoint debug_aim_point{false, Eigen::Vector4d::Zero(), false, -1, AimMode::TRACK}; ///< 调试用的瞄准点信息
+                    const Eigen::Matrix3d &R_gimbal2world, std::chrono::steady_clock::time_point processing_time);
 
   private:
     double comming_angle_           = 60 / 57.3; ///< 来板模式角度阈值（弧度）
@@ -103,7 +96,7 @@ class ArmorShoot
     double gravity_              = 9.81;       ///< 重力加速度（m/s²）
     double air_resistance_       = 0.003;      ///< 二次空气阻力系数（1/m）
 
-    ShootDebug shoot_debug_;                     ///< 火控调试子类，继承公共开关、FPS和显示操作
+    AimPoint aim_point_{false, Eigen::Vector4d::Zero(), false, -1, AimMode::TRACK};
     bool       plotter_enable_ = false;          ///< plotter 输出开关
     std::unique_ptr<rm_utils::Plotter> plotter_; ///< plotter 实例
 };

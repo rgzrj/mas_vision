@@ -33,7 +33,6 @@ ArmorShoot::ArmorShoot(const std::string &config_path)
         gravity_              = node["gravity"].as<double>(9.81);
         air_resistance_       = node["resistance"].as<double>(0.003);
 
-        shoot_debug_.set_enabled(node["debug"].as<bool>(false));
 
         // plotter 配置
         plotter_enable_ = node["plotter_enable"].as<bool>(false);
@@ -54,20 +53,14 @@ void ArmorShoot::reset()
 {
     lock_id_         = -1;
     last_target_yaw_ = last_target_pitch_ = 0;
-    debug_aim_point  = {false, Eigen::Vector4d::Zero(), false, -1, AimMode::TRACK};
+    aim_point_ = {false, Eigen::Vector4d::Zero(), false, -1, AimMode::TRACK};
 }
 
 AimResult ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::steady_clock::time_point timestamp,
                             const Eigen::Matrix3d &R_gimbal2world,
-                            std::chrono::steady_clock::time_point processing_time, const cv::Mat &bgr_img)
+                            std::chrono::steady_clock::time_point processing_time)
 {
-    debug_aim_point = {false, Eigen::Vector4d::Zero(), false, -1, AimMode::TRACK};
-
-    const auto finish = [&](AimResult value)
-    {
-        shoot_debug_.draw(bgr_img, target, value, debug_aim_point, R_gimbal2world);
-        return value;
-    };
+    aim_point_ = {false, Eigen::Vector4d::Zero(), false, -1, AimMode::TRACK};
 
     // 从旋转矩阵提取云台欧拉角（yaw, pitch）
     Eigen::Vector3d gimbal_euler = rm_utils::eulers(R_gimbal2world, 2, 1, 0);
@@ -77,7 +70,7 @@ AimResult ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::st
     // 无目标情况处理
     if (!target.has_value())
     {
-        return finish({false, static_cast<float>(gimbal_yaw), static_cast<float>(gimbal_pitch), false});
+        return {false, static_cast<float>(gimbal_yaw), static_cast<float>(gimbal_pitch), false};
     }
 
     // 总延迟 = 处理延迟 + 发弹延迟
@@ -97,9 +90,9 @@ AimResult ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::st
 
     if (trajectory0.unsolvable)
     {
-        debug_aim_point.valid = false;
+        aim_point_.valid = false;
 
-        return finish({true, static_cast<float>(gimbal_yaw), static_cast<float>(gimbal_pitch), false});
+        return {true, static_cast<float>(gimbal_yaw), static_cast<float>(gimbal_pitch), false};
     }
 
     // 迭代求解飞行时间 (最多 10 次，收敛条件：相邻两次 fly_time 差 < 0.001)
@@ -117,11 +110,11 @@ AimResult ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::st
 
         // 计算瞄准点
         auto aim_point_iter = chooseAimPoint(iteration_target);
-        debug_aim_point     = aim_point_iter;
+        aim_point_ = aim_point_iter;
 
         if (!aim_point_iter.valid)
         {
-            return finish({true, static_cast<float>(gimbal_yaw), static_cast<float>(gimbal_pitch), false});
+            return {true, static_cast<float>(gimbal_yaw), static_cast<float>(gimbal_pitch), false};
         }
 
         // 计算新弹道
@@ -133,9 +126,9 @@ AimResult ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::st
         if (current_traj.unsolvable)
         {
             MAS_LOG_DEBUG("Unsolvable trajectory in iter {}: speed={:.2f}, d={:.2f}, z={:.2f}", iter + 1, bullet_speed_, d, xyz.z());
-            debug_aim_point.valid = false;
+            aim_point_.valid = false;
 
-            return finish({true, static_cast<float>(gimbal_yaw), static_cast<float>(gimbal_pitch), false});
+            return {true, static_cast<float>(gimbal_yaw), static_cast<float>(gimbal_pitch), false};
         }
 
         // 保留本次选板对应的有效弹道，最终角度不再另算或回退默认仰角限制。
@@ -152,7 +145,7 @@ AimResult ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::st
     }
 
     // 计算最终角度
-    Eigen::Vector3d final_xyz = debug_aim_point.xyza.head(3);
+    Eigen::Vector3d final_xyz = aim_point_.xyza.head(3);
     double          yaw_raw   = std::atan2(final_xyz.y(), final_xyz.x()) + yaw_offset_;
 
     // 初始化：如果是第一次运行，或者相差太离谱，用当前云台角度初始化基准，这里的 3.0 (弧度) 是一个阈值，约 171 度，防止刚启动时转一大圈
@@ -182,7 +175,7 @@ AimResult ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::st
     double pitch_tolerance = dist < 3.0 ? pitch_tolerance_near_ : pitch_tolerance_far_;
 
     bool should_shoot = false;
-    if (converged && debug_aim_point.valid && debug_aim_point.fire_allowed)
+    if (converged && aim_point_.valid && aim_point_.fire_allowed)
     {
         bool yaw_ok   = std::abs(rm_utils::limit_rad(gimbal_yaw - yaw)) < yaw_tolerance;
         bool pitch_ok = std::abs(gimbal_pitch - pitch) < pitch_tolerance;
@@ -228,7 +221,7 @@ AimResult ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::st
     last_target_pitch_ = pitch;
     last_target_yaw_   = yaw;
 
-    return finish(result);
+    return result;
 }
 
 AimPoint ArmorShoot::chooseAimPoint(const Target &target)

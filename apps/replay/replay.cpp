@@ -131,10 +131,20 @@ try
         MAS_LOG_INFO("Pairing check {}: {} frames", g_shutdown ? "interrupted" : "passed", frames);
         return g_shutdown ? 130 : 0;
     }
-    const auto algorithm_path = resolve(
-        legacy ? settings["buff_yaml"].as<std::string>("auto_buff.yaml")
-               : config["algorithm_config"].as<std::string>(pipeline == "armor" ? "auto_aim.yaml" : "auto_buff.yaml"));
+    const auto default_dir = paired ? resolve(settings["frames_csv"].as<std::string>()).parent_path()
+                                    : path.parent_path();
+    std::filesystem::path algorithm_path;
+    if (legacy)
+        algorithm_path = resolve(settings["buff_yaml"].as<std::string>("auto_buff.yaml"));
+    else if (config["algorithm_config"])
+        algorithm_path = resolve(config["algorithm_config"].as<std::string>());
+    else
+        algorithm_path = default_dir / (pipeline == "armor" ? "auto_aim.yaml" : "auto_buff.yaml");
     const auto parameters = YAML::LoadFile(algorithm_path.string());
+    const auto algorithm_key = pipeline == "armor" ? "auto_aim" : "auto_buff";
+    if (!parameters[algorithm_key].IsMap())
+        throw std::runtime_error("Replay pipeline " + pipeline + " requires a " + algorithm_key + " map in " +
+                                 tool::utf8(algorithm_path));
     std::unique_ptr<ArmorModules> armor;
     std::unique_ptr<BuffModules> buff;
     cv::setNumThreads(1);
@@ -149,21 +159,38 @@ try
     auto &display = rm_utils::Display::getInstance();
     if (!show && armor)
     {
-        armor->detector.disable_debug();
-        armor->tracker.disable_debug();
-        armor->shooter.disable_debug();
+        armor->debug.disable();
     }
     if (!show && buff)
     {
-        buff->detector->disable_debug();
-        buff->tracker.disable_debug();
-        buff->shooter.disable_debug();
+        buff->debug.disable();
     }
     const auto armor_views = show && armor ? auto_aim::ArmorDebug::enabled_views(parameters) : 0;
     const auto buff_views  = show && buff ? auto_buff::BuffDebug::enabled_views(parameters) : 0;
     if (armor_views || buff_views)
     {
-        display.start(parameters["display"] ? parameters["display"] : config["display"], algorithm_path, output);
+        // 只在字段缺席时回退；每个资源路径以实际选中的配置文件为基准。
+        YAML::Node display_settings(YAML::NodeType::Map);
+        auto display_path = path;
+        if (config["display"])
+            display_settings = config["display"];
+        else
+        {
+            const auto executor_path = default_dir / "executor.yaml";
+            const auto executor = std::filesystem::exists(executor_path)
+                ? YAML::LoadFile(executor_path.string()) : YAML::Node(YAML::NodeType::Map);
+            if (executor["display"])
+            {
+                display_settings = executor["display"];
+                display_path = executor_path;
+            }
+            else if (parameters["display"])
+            {
+                display_settings = parameters["display"];
+                display_path = algorithm_path;
+            }
+        }
+        display.start(display_settings, display_path, output);
         if (armor)
             auto_aim::ArmorDebug::configure_layout(armor_views, false);
         else
@@ -252,25 +279,18 @@ try
         if (armor)
         {
             armor->detector.ArmorDetector_Set_Color(color == "blue" ? auto_aim::BLUE : auto_aim::RED);
-            const auto display_frame =
-                armor_views ? display.begin_frame(frame.timestamp_ns * 1e-9) : rm_utils::Display::Frame{};
             ArmorResult result;
             if (active)
                 result = process_armor_frame(*armor, frame.image, exposure, frame.pose, paired, false);
             else
                 result.status = "mode_inactive";
             tracked += result.target_ready;
-            if (!active || result.status == "waiting_for_pose")
-            {
-                auto_aim::ArmorDebug::unavailable(frame.image, armor_views,
-                                                  active ? "Pose unavailable" : "mode_inactive", !active);
-            }
+            if (!active)
+                armor->debug.mode_unavailable(exposure, frame.image);
         }
 
         else
         {
-            const auto display_frame =
-                buff_views ? display.begin_frame(frame.timestamp_ns * 1e-9) : rm_utils::Display::Frame{};
             BuffFrame input;
             input.image              = frame.image;
             input.exposure_timestamp = exposure;
@@ -285,11 +305,8 @@ try
             else
                 tracking.status = "mode_inactive";
             tracked += tracking.initialized;
-            if (!active || tracking.status == "waiting_for_pose")
-            {
-                auto_buff::BuffDebug::unavailable(frame.image, buff_views,
-                                                  active ? "Pose unavailable" : "mode_inactive", !active);
-            }
+            if (!active)
+                buff->debug.mode_unavailable(exposure, frame.image);
         }
         ++frames;
     }

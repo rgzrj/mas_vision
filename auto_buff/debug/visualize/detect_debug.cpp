@@ -1,5 +1,5 @@
 #include "detect_debug.hpp"
-#include "auto_buff/buff_detect/buff_detector.hpp"
+#include "auto_buff/buff_types.hpp"
 #include "display.hpp"
 #include <iomanip>
 #include <sstream>
@@ -24,7 +24,7 @@ const char *appearance_name(Appearance value)
     }
 }
 
-void log_counts(const BuffDetector::Detection &result)
+void log_counts(const RuneObservation &result)
 {
     auto &display = rm_utils::Display::getInstance();
     display.scalar("detect/count/markers", double(result.markers.size()));
@@ -34,7 +34,7 @@ void log_counts(const BuffDetector::Detection &result)
 
 } // namespace
 
-void DetectDebug::draw(const BuffDetector::Detection &detection, const cv::Mat &image)
+void DetectDebug::draw(const RuneObservation &detection, const cv::Mat &image)
 {
     if (!enabled() || image.empty())
         return;
@@ -140,7 +140,7 @@ void DetectDebug::draw(const BuffDetector::Detection &detection, const cv::Mat &
 void DetectDebug::clear()
 {
     if (rm_utils::Display::getInstance().values_enabled())
-        log_counts(BuffDetector::Detection{});
+        log_counts(RuneObservation{});
 }
 
 } // namespace auto_buff

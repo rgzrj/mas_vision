@@ -90,6 +90,14 @@ struct RuneIcon
     bool observed    = true;                // 是否为本帧有效观测。
 };
 
+// 一帧后端无关的二维业务观测；像素坐标沿用原图，不包含设备、原图或帧时钟。
+struct RuneObservation
+{
+    std::vector<RuneIcon> markers;
+    std::vector<Board> boards;
+    std::vector<LightArm> light_arms;
+};
+
 // 世界空间瞄准点与方向前馈，保留 RMCS 原接口。
 struct AimPoint
 {

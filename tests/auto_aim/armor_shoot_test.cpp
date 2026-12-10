@@ -31,12 +31,12 @@ int main()
                     const auto           result = shooter.shoot(target, time, Eigen::Matrix3d::Identity(), time);
                     if (height > 0 && max_pitch_deg <= 40)
                     {
-                        tests::require(result.found && !result.should_shoot && !shooter.debug_aim_point.valid,
+                        tests::require(result.found && !result.should_shoot && !shooter.aim_point().valid,
                                        "Pitch limit did not reject a high target safely");
                         continue;
                     }
-                    tests::require(result.found && shooter.debug_aim_point.valid, "Reachable target was rejected");
-                    const auto                 xyz = shooter.debug_aim_point.xyza.head<3>().eval();
+                    tests::require(result.found && shooter.aim_point().valid, "Reachable target was rejected");
+                    const auto                 xyz = shooter.aim_point().xyza.head<3>().eval();
                     const rm_utils::Trajectory expected(100, xyz.head<2>().norm(), xyz.z(), 9.81, .003,
                                                         max_pitch_deg / 57.3);
                     tests::require(!expected.unsolvable && std::abs(result.aim_pitch + expected.pitch) < 1e-6,

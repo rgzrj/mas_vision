@@ -48,7 +48,9 @@ public:
     {
         if (timeout < std::chrono::milliseconds::zero())
             throw std::invalid_argument("Camera timeout must be nonnegative");
+            
         std::unique_lock lock(mutex_);
+        // 阻塞，直到：超时 / closed_ == true / latest_ 有有效帧。
         ready_.wait_for(lock, timeout, [&] { return closed_ || !latest_.frame.empty(); });
         return std::exchange(latest_, CameraFrame{});
     }
@@ -80,9 +82,9 @@ public:
 
 private:
     std::mutex mutex_;
-    std::condition_variable ready_;
-    CameraFrame latest_;
-    bool closed_ = false;
+    std::condition_variable ready_; // 唤醒读者；发布新帧或关闭时通知。
+    CameraFrame latest_;            // 最新帧；空帧表示无新帧。
+    bool closed_ = false;           // 关闭标志；发布后拒绝新帧，读者立即返回空帧。
 };
 
 class Camera

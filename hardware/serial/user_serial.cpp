@@ -5,7 +5,7 @@
 #include <cmath>
 #include <exception>
 #include <fstream>
-#include <stdio.h>
+#include <cstdio>
 #include <string.h>
 
 #include "crc16.hpp"
@@ -125,6 +125,7 @@ UserSerial::UserSerial(const std::string &config_path)
         if (serial_port && serial_port->isOpen())
         {
             isConnected = true;
+            session_active_ = true;
         }
         else
         {
@@ -140,20 +141,35 @@ UserSerial::UserSerial(const std::string &config_path)
     }
 }
 
-UserSerial::~UserSerial() {}
-
-void UserSerial::closeSerial()
+UserSerial::~UserSerial()
 {
-    if (serial_port)
+    closeSerial();
+}
+
+void UserSerial::closeSerial() noexcept
+{
+    isConnected = false;
+    session_active_ = false;
+    if (!serial_port) return;
+    try
     {
         if (serial_port->isOpen())
         {
             serial_port->close();
         }
-        serial_port.reset();
+        MAS_LOG_INFO("Serial port closed");
     }
-    isConnected = false;
-    MAS_LOG_INFO("Serial port closed");
+    catch (const std::exception &error)
+    {
+        // 析构收尾不能传播异常；即使日志后端失败，仍保留设备错误上下文。
+        try { MAS_LOG_ERROR("Serial close failed: {}", error.what()); }
+        catch (...) { std::fprintf(stderr, "Serial close failed: %s\n", error.what()); }
+    }
+    catch (...)
+    {
+        std::fputs("Serial close failed: unknown exception\n", stderr);
+    }
+    serial_port.reset();
 }
 
 void UserSerial::sendPacketToSerial(SendPacket packet)
@@ -178,13 +194,14 @@ void UserSerial::sendPacketToSerial(SendPacket packet)
     }
 }
 
-void UserSerial::receiveSerial()
+void UserSerial::receiveSerial(hardware::PosePool &poses)
 {
-    while (!g_shutdown && (!isConnected || !serial_port || !serial_port->isOpen()))
-    {
-        reconnect();
-    }
     if (g_shutdown) return;
+    if (!isConnected || !serial_port || !serial_port->isOpen())
+    {
+        reconnect(poses);
+        return;
+    }
 
     try
     {
@@ -248,8 +265,6 @@ void UserSerial::receiveSerial()
                 {
                     q.normalize();
                     const auto received_at = std::chrono::steady_clock::now();
-                    // 队列满只丢姿态样本，不阻断模式和通信状态。
-                    (void)data_queue_.try_push({q, received_at});
                     VisionMode mode = AUTO_AIM_RED;
                     switch (packet.mode)
                     {
@@ -290,8 +305,8 @@ void UserSerial::receiveSerial()
                                 state_.mode = mode;
                                 ++state_.epoch;
                             }
-                            latest_pose_ = QuaternionWithTimestamp{q, received_at};
                         }
+                    poses.push(q, received_at);
                 }
                 recv_buffer_.erase(recv_buffer_.begin(), recv_buffer_.begin() + RX_FRAME_SIZE);
             }
@@ -300,122 +315,53 @@ void UserSerial::receiveSerial()
     catch (const std::exception &e)
     {
         MAS_LOG_ERROR("Exception while receiving data: {}", e.what());
-        isConnected = false;
+        disconnect(poses);
     }
 }
 
-void UserSerial::reconnect()
+void UserSerial::disconnect(hardware::PosePool &poses)
 {
-    if (g_shutdown)
-    {
-        return;
-    }
-    auto now = std::chrono::steady_clock::now();
-    if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last_reconnect_time_).count() < 5000)
-    {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        return;
-    }
-    last_reconnect_time_ = now;
-
-    MAS_LOG_INFO("Attempting to reconnect to serial port...");
-
-    if (serial_port)
-    {
-        if (serial_port->isOpen())
-        {
-            serial_port->close();
-        }
-        serial_port.reset();
-    }
     isConnected = false;
-
+    if (!session_active_) return;
+    session_active_ = false;
     {
         std::lock_guard lock(state_mutex_);
         ++state_.epoch;
-        pose_cutoff_ = std::chrono::steady_clock::now();
-        latest_pose_.reset();
     }
     recv_buffer_.clear();
-
-    // 重连线程不能从 SPSC 生产者侧 pop；消费者根据快照边界丢弃旧样本。
-
+    poses.clear();
     try
     {
-        serial_port =
-            std::make_shared<serial::Serial>(port_, baudrate_, serial::Timeout::simpleTimeout(timeout_), bytesize_, parity_, stopbits_, flowcontrol_);
+        if (serial_port && serial_port->isOpen()) serial_port->close();
+    }
+    catch (const std::exception &error)
+    {
+        MAS_LOG_ERROR("Serial disconnect cleanup failed: {}", error.what());
+    }
+    serial_port.reset();
+}
+
+void UserSerial::reconnect(hardware::PosePool &poses)
+{
+    disconnect(poses);
+    if (g_shutdown) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last_reconnect_time_ < std::chrono::seconds(5)) return;
+    last_reconnect_time_ = now;
+    MAS_LOG_INFO("Attempting to reconnect to serial port...");
+    try
+    {
+        serial_port = std::make_shared<serial::Serial>(port_, baudrate_, serial::Timeout::simpleTimeout(timeout_),
+                                                      bytesize_, parity_, stopbits_, flowcontrol_);
         if (serial_port && serial_port->isOpen())
         {
+            session_active_ = true;
             isConnected = true;
             MAS_LOG_INFO("Reconnected to {}", port_.c_str());
         }
     }
-    catch (const std::exception &e)
+    catch (const std::exception &error)
     {
-        MAS_LOG_ERROR("Exception while reconnecting to {}: {}", port_.c_str(), e.what());
-        isConnected = false;
+        MAS_LOG_ERROR("Exception while reconnecting to {}: {}", port_, error.what());
     }
-}
-
-UserSerial::PoseSnapshot UserSerial::latestPose() const
-{
-    std::lock_guard lock(state_mutex_);
-    const auto now   = std::chrono::steady_clock::now();
-    const bool valid = isConnected && latest_pose_ && latest_pose_->timestamp >= pose_cutoff_ &&
-                       latest_pose_->timestamp <= now &&
-                       now - latest_pose_->timestamp <= std::chrono::milliseconds(data_timeout_ms_);
-    return {latest_pose_, state_, pose_cutoff_, valid};
-}
-
-bool UserSerial::isQuaternionValid() const
-{
-    return latestPose().valid;
-}
-
-int64_t UserSerial::quaternionAgeMs() const
-{
-    const auto snapshot = latestPose();
-    if (!snapshot.sample)
-        return -1;
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
-                                                                 snapshot.sample->timestamp)
-        .count();
-}
-
-void UserSerial::pollPose(hardware::PoseHistory &history)
-{
-    history.discard_before(latestPose().valid_from);
-    while (auto *sample = data_queue_.front())
-    {
-        history.push(*sample);
-        data_queue_.pop();
-    }
-    // 消费期间可能发生重连，再次应用边界，不能重新接受上一连接的样本。
-    history.discard_before(latestPose().valid_from);
-}
-
-std::optional<Eigen::Quaterniond> UserSerial::poseAt(hardware::PoseHistory &history,
-                                                     std::chrono::steady_clock::time_point t)
-{
-    pollPose(history);
-    const auto snapshot = latestPose();
-    if (!snapshot.valid || t < snapshot.valid_from)
-        return {};
-    return history.at(t, std::chrono::milliseconds(data_timeout_ms_));
-}
-
-std::optional<Eigen::Quaterniond> UserSerial::awaitPose(hardware::PoseHistory &history,
-                                                        std::chrono::steady_clock::time_point t)
-{
-    auto pose           = poseAt(history, t);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(5);
-    // 只等待尚未到达的后点；越界旧帧和过大间隔均不能靠等待修复。
-    while (!pose && isQuaternionValid() &&
-           history.latest_timestamp().value_or(std::chrono::steady_clock::time_point{}) < t &&
-           std::chrono::steady_clock::now() < deadline && !g_shutdown)
-    {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        pose = poseAt(history, t);
-    }
-    return pose;
 }

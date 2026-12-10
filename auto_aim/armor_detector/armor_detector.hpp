@@ -3,13 +3,14 @@
 
 #include <chrono>
 #include <map>
+#include <memory>
 #include <opencv2/core/mat.hpp>
 #include <string>
+#include <vector>
 
 #include "armor_types.hpp"
 #include "light_corner_corrector.hpp"
 #include "number_classifier.hpp"
-#include "auto_aim/debug/visualize/detect_debug.hpp"
 
 namespace auto_aim
 {
@@ -23,23 +24,20 @@ public:
      * @param bgr_img 输入图像
      * @return 识别到的装甲板
      */
-    std::vector<Armor> ArmorDetect(const cv::Mat &bgr_img) noexcept;
+    std::vector<Armor> ArmorDetect(const cv::Mat &bgr_img);
 
-    /**
-     * @brief 绘制最近一次 ArmorDetect 的结果，不执行检测计算。
-     * @param image 与最近一次检测对应的原图。
-     * @note 须在下一次检测前、同一线程中调用；调用方负责显示帧边界。
-     */
-    void draw(const cv::Mat &image);
+    struct Observations
+    {
+        const std::vector<Armor> &armors;
+        const std::vector<LightBar> &lights;
+    };
+
+    // 借用最近一次检测的只读观测；同线程使用，下次检测或析构时失效。
+    Observations observations() const noexcept { return {armors_, lights_}; }
 
     void ArmorDetector_Set_Color(EnemyColor color)
     {
         detect_color_ = color;
-    }
-
-    void disable_debug() noexcept
-    {
-        detect_debug_.set_enabled(false);
     }
 
 private:
@@ -49,7 +47,7 @@ private:
      * @param src_img 输入图像
      * @return std::vector<LightBar>，找到的灯条
      */
-    std::vector<LightBar> findLights(const cv::Mat &bin_img, const cv::Mat &src_img) noexcept;
+    std::vector<LightBar> findLights(const cv::Mat &bin_img, const cv::Mat &src_img);
 
     /**
      * @brief 按目标颜色筛选灯条，保留中性灯条供后续配板
@@ -65,7 +63,7 @@ private:
      * @param lights 找到的灯条
      * @return std::vector<Armor>，匹配到的装甲板
      */
-    std::vector<Armor> findArmors(const std::vector<LightBar> &lights, const cv::Mat &src_img) noexcept;
+    std::vector<Armor> findArmors(const std::vector<LightBar> &lights, const cv::Mat &src_img);
 
     /**
      * @brief 检查灯条是否存在共用灯条的情况
@@ -75,7 +73,7 @@ private:
      * @return true 灯条1和灯条2共用灯条
      * @return false 灯条1和灯条2不共用灯条
      */
-    bool containLight(const int i, const int j, const std::vector<LightBar> &lights) noexcept;
+    bool containLight(const int i, const int j, const std::vector<LightBar> &lights);
 
     std::vector<LightBar> lights_;
     std::vector<Armor> armors_;
@@ -83,8 +81,6 @@ private:
     // 缓存图像，避免重复申请内存
     cv::Mat gray_;
     cv::Mat binary_;
-
-    DetectDebug detect_debug_;
 
     // yaml参数
     int binary_thres_;

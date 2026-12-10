@@ -2,7 +2,7 @@
 
 # 当前代码结构与分层说明
 
-更新：2026-11-11。目录按当前磁盘文件与实际调用关系核对。逐文件职责见[文件说明](CODE_FILE_GUIDE_20261109.md)，编译运行以[Linux说明](../README_LINUX.md)为准，历史实测与研究依据见[性能记录](PERFORMANCE.md)。
+更新：2026-11-11。目录按当前磁盘文件与实际调用关系核对。逐文件职责见[文件说明](CODE_FILE_GUIDE_20261109.md)，编译运行以[Linux说明](../README.md)为准，历史实测与研究依据见[性能记录](PERFORMANCE.md)。
 
 ## 1. 当前目录与职责
 
@@ -331,14 +331,12 @@ mas_buff/
 │   │   └── <时间>/                                           # 原始录像、姿态CSV、标定/模型快照和replay.yaml
 │   └── replay/                                               # 配对回放输出
 │       └── <时间>/                                           # 回放报告和标注导出
-├── .deps/                                                    # 可选本地依赖与开发缓存，不展开
 ├── rm/                                                       # 旧训练/标注工作区，不进入主程序构建，不展开
 ├── armor_calibration_linux/                                  # 独立标定交付工程，不进入当前入口，不展开
 ├── .vscode/                                                  # 本地编辑器配置，不展开
 ├── CMakeLists.txt                                            # Linux/C++23限制、依赖发现、模块构建和可选测试入口
 ├── build_linux.sh                                            # 统一Linux构建脚本
 ├── README.md                                                 # 项目入口与说明索引
-├── README_LINUX.md                                           # Linux依赖、构建、运行和排错说明
 ├── TRAINING_YOLO_POSE.md                                     # 三类五点数据准备及训练说明
 ├── YOLO.md                                                   # YOLO说明入口
 ├── .gitignore                                                # 构建缓存、运行输出及本地配置忽略规则

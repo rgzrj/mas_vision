@@ -1,7 +1,6 @@
 #pragma once
-#include "auto_buff/buff_detect/buff_detector.hpp"
+#include "auto_buff/buff_types.hpp"
 #include "auto_buff/buff_track/track_types.hpp"
-#include "auto_buff/debug/visualize/track_debug.hpp"
 #include "../pose/rune_camera.hpp"
 
 #include <Eigen/Geometry>
@@ -58,16 +57,9 @@ public:
      * @brief 转换公共观测并执行初始化，或 predict → correct → 丢失检查。
      * @param detection 本帧全部候选；初始位姿需要 R 和完整待击板的真实端点。
      * @param media_seconds 曝光/媒体时间，单位秒；倒退或长间隔会重新初始化。
-     * @param image 同帧原图，开启 debug 时用于绘制。
      * @return 当前状态、关联观测和未来投影；初始化失败时 initialized=false。
      */
-    // 完成计算后用同帧原图绘制。
-    TrackResult update(const BuffDetector::Detection &detection, double media_seconds, const cv::Mat &image);
-
-    void disable_debug() noexcept
-    {
-        track_debug_.set_enabled(false);
-    }
+    TrackResult update(const RuneObservation &detection, double media_seconds);
 
     /// 清空模型、颜色和计时；相机参数及手眼标定继续保留。
     void reset();
@@ -79,15 +71,6 @@ public:
     void set_imu_orientation(const Eigen::Quaterniond &orientation);
 
 private:
-    /**
-     * @brief 更新模型状态
-     * @param detection 本帧检测结果
-     * @param media_seconds 媒体时间
-     * @return 跟踪结果
-     */
-    TrackResult update_model(const BuffDetector::Detection &detection, double media_seconds);
-
-    TrackDebug track_debug_;
     RuneCamera camera_; // 位姿模块内部读取并持有相机标定，跟踪不再解析相机 YAML。
 
     std::chrono::steady_clock::time_point init_log_time_{}, lost_log_time_{}; // 重建不清零，避免反复失效时刷屏。

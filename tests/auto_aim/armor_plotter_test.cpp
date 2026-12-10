@@ -51,7 +51,7 @@ int main()
             };
             auto_aim::ArmorTrack tracker(path.string(), (root / "config/hikcamera.yaml").string());
             tracker.reset();
-            tracker.armor_pose().set_R_gimbal2world(
+            tracker.set_imu_orientation(
                 Eigen::Quaterniond(Eigen::AngleAxisd(.3, Eigen::Vector3d::UnitZ())));
             const auto rotation = tracker.armor_pose().Get_R_gimbal2world();
             auto_aim::Armor observed{};

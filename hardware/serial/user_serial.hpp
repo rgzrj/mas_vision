@@ -7,34 +7,30 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <string>
 #include <vector>
 
-#include "SPSCQueue.h"
 #include "serial.h"
 #include "serial_types.hpp"
-#include "pose_history.hpp"
+#include "pose_pool.hpp"
 
 class UserSerial
 {
   public:
-    // 禁用拷贝构造函数和赋值运算符, 确保单例模式
+    // 独占设备会话；收发任务退出后才能销毁。
+    explicit UserSerial(const std::string &config_path = "config/serial_config.yaml");
     UserSerial(const UserSerial &)            = delete;
     UserSerial &operator=(const UserSerial &) = delete;
-
-    static UserSerial &getInstance(const std::string &config_path = "config/serial_config.yaml")
-    {
-        static UserSerial instance(config_path);
-        return instance;
-    }
+    UserSerial(UserSerial &&)                 = delete;
+    UserSerial &operator=(UserSerial &&)      = delete;
 
     ~UserSerial();
 
     /*
      * @brief 关闭串口
+     * @note 与收发串行调用；重复关闭无操作，清理失败记录日志，不传播异常。
      */
-    void closeSerial();
+    void closeSerial() noexcept;
     /*
      * @brief 检查串口是否连接
      * @return true 已连接 false 未连接
@@ -45,55 +41,19 @@ class UserSerial
      */
     void sendPacketToSerial(SendPacket packet);
     /*
-     * @brief 接收串口数据，serial线程调用
+     * @brief 接收串口数据并写姿态池；仅由同一个收发任务调用。
      */
-    void receiveSerial();
-    /*
-     * @brief 重新连接串口
-     */
-    void reconnect();
-    struct PoseSnapshot
-    {
-        std::optional<QuaternionWithTimestamp> sample;
-        VisionState state;
-        std::chrono::steady_clock::time_point valid_from{};
-        bool valid = false; // 取快照时检查连接和接收年龄。
-    };
-    PoseSnapshot latestPose() const;
-
+    void receiveSerial(hardware::PosePool &poses);
     /**
-     * @brief 检查四元数数据是否有效（未超时）
-     * @return true 数据有效，false 数据超时或无效
+     * @brief 读取模式与会话版本的一致快照。
+     * @return VisionState 当前模式及其 epoch。
      */
-    bool isQuaternionValid() const;
-
-    /** 返回最近一次合法四元数的主机接收年龄，未收到时返回 -1。 */
-    int64_t quaternionAgeMs() const;
-
-    /**
-     * @brief 获取当前模式
-     * @return VisionMode 模式
-     */
-    VisionMode getVisionMode() const
-    {
-        return getVisionState().mode;
-    }
     VisionState getVisionState() const
     {
         std::lock_guard lock(state_mutex_);
         return state_;
     }
-    // 以下接口仅供一个姿态消费者调用；history 由调用方独占，串口不保存其引用。
-    void pollPose(hardware::PoseHistory &history);
-    std::optional<Eigen::Quaterniond> poseAt(hardware::PoseHistory &history, std::chrono::steady_clock::time_point t);
-    // 录制、标定等同步入口最多等待后点 5ms；视觉主环使用非阻塞 poseAt。
-    std::optional<Eigen::Quaterniond> awaitPose(hardware::PoseHistory &history,
-                                                std::chrono::steady_clock::time_point t);
-
-    bool hasReceivedData() const
-    {
-        return latestPose().sample.has_value();
-    }
+    std::chrono::milliseconds dataTimeout() const noexcept { return std::chrono::milliseconds(data_timeout_ms_); }
 
     /**
      * @brief 获取裁判系统数据
@@ -106,7 +66,8 @@ class UserSerial
     }
 
   private:
-    UserSerial(const std::string &config_path = "config/serial_config.yaml");
+    // 接收路径统一触发断连和重连；退避期间直接返回。
+    void reconnect(hardware::PosePool &poses);
     // 串口对象
     std::shared_ptr<serial::Serial>       serial_port;
     std::atomic<bool>                     isConnected{false};
@@ -133,11 +94,9 @@ class UserSerial
     RefereePacket referee_data_{}; // 接收到的裁判系统数据
     mutable std::mutex     referee_mutex_;
 
-    // 数据队列
-    rigtorp::SPSCQueue<QuaternionWithTimestamp> data_queue_{5000};
-    // 最新样本和重连边界与 state_ 共用 state_mutex_，不包含消费者的历史。
-    std::optional<QuaternionWithTimestamp> latest_pose_;
-    std::chrono::steady_clock::time_point pose_cutoff_{};
+    // 会话状态只由串口收发任务修改；TX 失败由下一次接收统一收尾。
+    bool session_active_ = false;
+    void disconnect(hardware::PosePool &poses);
 };
 
 #endif

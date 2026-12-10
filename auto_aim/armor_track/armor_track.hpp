@@ -4,8 +4,6 @@
 #include "armor_track/armor_pose.hpp"
 #include "armor_track/armor_target.hpp"
 #include "plotter.hpp"
-#include "auto_aim/debug/visualize/track_debug.hpp"
-#include "auto_aim/debug/visualize/pose_debug.hpp"
 
 #include <chrono>
 #include <Eigen/Dense>
@@ -25,10 +23,12 @@ class ArmorTrack
                const std::string &pose_config_path = "config/hikcamera.yaml");
     ~ArmorTrack();
     /**
-     * @brief 获取位姿解算器
-     * @return 位姿解算器引用
+     * @brief 设置本帧曝光时刻的云台到世界姿态
      */
-    ArmorPose &armor_pose() noexcept { return armor_pose_; }
+    void set_imu_orientation(const Eigen::Quaterniond &orientation)
+    {
+        armor_pose_.set_R_gimbal2world(orientation);
+    }
     /**
      * @brief 主跟踪函数
      * @param armors 检测到的装甲板列表
@@ -37,7 +37,7 @@ class ArmorTrack
      * @return 当前锁定目标，tracking/temp_lost 状态下有值，否则 nullopt
      */
     std::optional<Target> track(std::vector<Armor> &armors, std::chrono::steady_clock::time_point t,
-                                const cv::Mat &bgr_img) noexcept;
+                                const cv::Mat &bgr_img);
 
     const ArmorPose &armor_pose() const noexcept
     {
@@ -48,18 +48,9 @@ class ArmorTrack
         return target_;
     }
     void reset();
-    // 只影响图像显示，不影响Plotter和手眼采样。
-    void disable_debug() noexcept
-    {
-        track_debug_.set_enabled(false);
-        pose_debug_.set_enabled(false);
-    }
     std::string state() const { return state_; }
 
   private:
-    TrackDebug track_debug_;
-    PoseDebug pose_debug_;
-
     // 装甲板姿态解算器
     ArmorPose armor_pose_;
     // 当前跟踪目标

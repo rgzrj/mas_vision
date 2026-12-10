@@ -122,7 +122,7 @@ void check_pipeline(const fs::path &root)
                              "  t_camera2gimbal: [0.1,0.02,0.03]\n  R_gimbal2imubody: [0,1,0,-1,0,0,0,0,1]\n";
     const auto config = root / "pipeline_buff.yaml";
     std::ofstream(config)
-        << "auto_buff: {detect: {backend: traditional, common: {color: red}}, track: {}, shoot: {}}\n";
+        << "auto_buff: {detect: {backend: traditional, common: {color: red}, traditional: {}}, track: {}, shoot: {}}\n";
     app::BuffModules modules(config);
     auto replacement = std::make_unique<FrameDetector>();
     auto &detector   = *replacement;
@@ -157,17 +157,17 @@ void check_pipeline(const fs::path &root)
     detector.observation.light_arms.push_back(lamp);
     frame.mode     = RuneMode::big;
     const auto big = tests::detect(detector, frame.image, 1, frame.mode);
-    require(big.mode == RuneMode::big && big.boards.size() == 1 && big.light_arms.size() == 1,
+    require(big.mode == RuneMode::big && big.observation.boards.size() == 1 && big.observation.light_arms.size() == 1,
             "Paired big mode did not reach the common observation adapter");
     frame.mode       = RuneMode::small;
     const auto small = tests::detect(detector, frame.image, 1, frame.mode);
-    require(small.boards.size() == 2 && small.light_arms.empty(),
+    require(small.observation.boards.size() == 2 && small.observation.light_arms.empty(),
             "Paired small mode lost a pending/ring or retained a big-rune-only observation");
     frame.mode  = RuneMode::unknown;
     frame.color = "blue";
     detector.BuffDetector_Set_Color(auto_buff::EnemyColor::BLUE);
     const auto blue = tests::detect(detector, frame.image, 1, frame.mode);
-    require(blue.boards.empty() && blue.light_arms.empty(), "Per-frame color filtering omitted the light-arm branch");
+    require(blue.observation.boards.empty() && blue.observation.light_arms.empty(), "Per-frame color filtering omitted the light-arm branch");
 
     struct WaitingDetector : FrameDetector
     {
@@ -229,7 +229,9 @@ void check_mode_colors(const fs::path &root)
     {
         YAML::Node buff;
         buff["auto_buff"]["detect"]["backend"]         = "traditional";
+        buff["auto_buff"]["detect"]["traditional"]     = YAML::Node(YAML::NodeType::Map);
         buff["auto_buff"]["detect"]["common"]["color"] = initial;
+        buff["auto_buff"]["track"]["debug"]            = false;
         buff["auto_buff"]["shoot"]["debug"]            = false;
         std::ofstream(root / "mode_buff.yaml") << buff;
         const app::BuffModules modules(root / "mode_buff.yaml");
@@ -377,7 +379,7 @@ int main()
                "distort_coeffs: [0,0,0,0,0]}\nhandeye_calibration:\n"
                "  R_camera2gimbal: [1,0,0,0,1,0,0,0,1]\n  t_camera2gimbal: [0,0,0]\n"
                "  R_gimbal2imubody: [1,0,0,0,1,0,0,0,1]\n";
-        std::ofstream(root / "buff.yaml") << "auto_buff:\n  detect: {backend: traditional, common: {color: red}}\n"
+        std::ofstream(root / "buff.yaml") << "auto_buff:\n  detect: {backend: traditional, common: {color: red}, traditional: {}}\n"
                                              "  track: {}\n  shoot: {debug: false}\n";
         std::ofstream(root / "serial_config.yaml") << "port: test\n";
         const auto parameters = YAML::LoadFile((root / "buff.yaml").string());
@@ -420,6 +422,44 @@ int main()
         require(engine_config["auto_buff"]["detect"]["yolo"]["model"].as<std::string>() == "model.engine" &&
                     contents(engine_output / "model.engine") == contents(root / "weights.engine"),
                 "Snapshot renamed or corrupted the TensorRT engine");
+        // 纯自瞄采集允许缺少打符资源；完整资源仍保存，损坏配置和复制错误不能被吞掉。
+        const auto session_config = root / "session_config";
+        fs::create_directories(session_config);
+        fs::copy_file(root / "hikcamera.yaml", session_config / "hikcamera.yaml");
+        fs::copy_file(root / "serial_config.yaml", session_config / "serial_config.yaml");
+        std::ofstream(session_config / "executor.yaml") << "enable_buff: false\ndisplay: {backend: sdl}\n";
+        std::ofstream(session_config / "numbers.onnx") << "classifier fixture";
+        std::ofstream(session_config / "labels.txt") << "3\n";
+        std::ofstream(session_config / "auto_aim.yaml")
+            << "auto_aim: {armor_detector: {number_params: {model_path: numbers.onnx, label_path: labels.txt}}}\n";
+        app::save_session_configs(session_config, root / "armor_only", false);
+        require(fs::exists(root / "armor_only/auto_aim.yaml") && fs::exists(root / "armor_only/executor.yaml") &&
+                    !fs::exists(root / "armor_only/auto_buff.yaml"), "Missing optional buff prevented armor snapshot");
+        must_fail([&] { app::save_session_configs(session_config, root / "required_buff", true); },
+                  "Required missing buff snapshot was ignored");
+        auto optional_buff = YAML::Clone(parameters);
+        optional_buff["auto_buff"]["detect"]["backend"] = "yolo";
+        optional_buff["auto_buff"]["detect"]["yolo"]["model"] = "missing.xml";
+        std::ofstream(session_config / "auto_buff.yaml") << optional_buff;
+        app::save_session_configs(session_config, root / "missing_optional_model", false);
+        require(!fs::exists(root / "missing_optional_model/auto_buff.yaml"), "Incomplete buff snapshot was published");
+        optional_buff["auto_buff"]["detect"]["backend"] = "traditional";
+        std::ofstream(session_config / "auto_buff.yaml") << optional_buff;
+        app::save_session_configs(session_config, root / "both_algorithms", false);
+        require(fs::exists(root / "both_algorithms/auto_buff.yaml"), "Available optional buff snapshot was lost");
+        std::ofstream(session_config / "auto_buff.yaml") << "auto_buff: [broken\n";
+        must_fail([&] { app::save_session_configs(session_config, root / "broken_optional", false); },
+                  "Malformed optional configuration was silently skipped");
+        optional_buff["auto_buff"]["detect"]["backend"] = "yolo";
+        optional_buff["auto_buff"]["detect"]["yolo"]["model"] = "not_a_model.onnx";
+        fs::create_directory(session_config / "not_a_model.onnx");
+        std::ofstream(session_config / "auto_buff.yaml") << optional_buff;
+        must_fail([&] { app::save_session_configs(session_config, root / "copy_failure", false); },
+                  "Optional resource copy failure was silently skipped");
+
+        // 将同一记录用于新格式默认查找；配置文件可放在记录目录以外。
+        fs::copy_file(root / "snapshot/auto_buff.yaml", images / "auto_buff.yaml");
+        fs::copy_file(root / "hikcamera.yaml", images / "hikcamera.yaml");
         fs::remove(root / "hikcamera.yaml"); // 回放不能再依赖原标定文件。
         {
             YAML::Node config;
@@ -477,6 +517,64 @@ int main()
                 require(first_tracked == summary["tracked_frames"].as<std::int64_t>(),
                         "Playback speed changed tracked frame count");
         }
+        YAML::Node replay_config;
+        replay_config["pipeline"] = "buff";
+        replay_config["input"]["type"] = "paired";
+        replay_config["input"]["path"] = tool::utf8(images / "images");
+        replay_config["input"]["frames_csv"] = tool::utf8(images / "frames.csv");
+        replay_config["output"]["directory"] = "default_output";
+        replay_config["playback"]["speed"] = 0;
+        replay_config["playback"]["display"] = false;
+        fs::create_directory(root / "external_config");
+        const auto replay_path = root / "external_config/replay.yaml";
+        std::ofstream(replay_path) << replay_config;
+        require(app::run_replay(replay_path) == 0, "Paired default lookup did not use frames.csv directory");
+        replay_config["algorithm_config"] = "../snapshot/auto_buff.yaml";
+        std::ofstream(replay_path) << replay_config;
+        require(app::run_replay(replay_path) == 0, "Explicit algorithm path did not use replay YAML directory");
+        replay_config["pipeline"] = "armor";
+        std::ofstream(replay_path) << replay_config;
+        must_fail([&] { app::run_replay(replay_path); }, "Mismatched pipeline/configuration was accepted");
+
+        // 显示覆盖、executor 快照及旧算法配置各自拥有相对资源路径。
+        auto display_parameters = YAML::Clone(parameters);
+        display_parameters["auto_buff"]["detect"]["common"]["debug"] = true;
+        std::ofstream(images / "auto_buff.yaml") << display_parameters;
+        std::ofstream(images / "executor.yaml")
+            << "enable_buff: false\nruntime: {max_runtime_s: 0.00001}\n"
+               "display: {backend: rerun, spawn: false, recording: executor.rrd}\n";
+        replay_config["pipeline"] = "buff";
+        replay_config.remove("algorithm_config");
+        replay_config["playback"]["display"] = true;
+        std::ofstream(replay_path) << replay_config;
+        require(app::run_replay(replay_path) == 0 && fs::exists(images / "executor.rrd"),
+                "Replay did not use executor snapshot display settings and path");
+        std::ofstream(images / "executor.yaml") << "display: {backend: invalid}\n";
+        replay_config["display"]["backend"] = "rerun";
+        replay_config["display"]["spawn"] = false;
+        replay_config["display"]["recording"] = "override.rrd";
+        std::ofstream(replay_path) << replay_config;
+        require(app::run_replay(replay_path) == 0 && fs::exists(root / "external_config/override.rrd"),
+                "Explicit display override did not retain replay YAML path ownership");
+        replay_config.remove("display");
+        std::ofstream(replay_path) << replay_config;
+        must_fail([&] { app::run_replay(replay_path); }, "Invalid executor display silently fell back");
+        std::ofstream(images / "executor.yaml") << "display: [broken\n";
+        must_fail([&] { app::run_replay(replay_path); }, "Malformed executor silently fell back");
+        fs::remove(images / "executor.yaml");
+        display_parameters["display"]["backend"] = "rerun";
+        display_parameters["display"]["spawn"] = false;
+        display_parameters["display"]["recording"] = "legacy.rrd";
+        std::ofstream(images / "auto_buff.yaml") << display_parameters;
+        require(app::run_replay(replay_path) == 0 && fs::exists(images / "legacy.rrd"),
+                "Legacy display fallback did not use algorithm YAML path ownership");
+        const auto moved_session = root / "relocated_session";
+        fs::rename(images, moved_session);
+        replay_config["input"]["path"] = tool::utf8(moved_session / "images");
+        replay_config["input"]["frames_csv"] = tool::utf8(moved_session / "frames.csv");
+        std::ofstream(replay_path) << replay_config;
+        require(app::run_replay(replay_path) == 0, "Moved recording still depended on its original directory");
+        third_party::MasLog::shutdown();
         fs::remove_all(root);
         std::cout << "Paired recording and replay checks passed\n";
         return 0;

@@ -7,5 +7,7 @@ namespace app
 // 不启动相机，不执行算法；回放直接读取这些快照文件。
 void save_recording_snapshot(const std::filesystem::path &, const YAML::Node &, const std::filesystem::path &,
                              bool copy_model);
-void save_session_configs(const std::filesystem::path &config_dir, const std::filesystem::path &output);
+// require_buff=false 时，仅允许因打符配置或模型缺席而跳过整套打符快照；其他错误仍抛出。
+void save_session_configs(const std::filesystem::path &config_dir, const std::filesystem::path &output,
+                          bool require_buff);
 } // namespace app

@@ -1,14 +1,14 @@
 # 装甲板调试
 
-`ArmorDebug` 管理装甲板调试窗口布局和实机单帧提交。`ArmorDebugBase` 为四个绘制子类提供开关、窗口名、FPS 统计和图元提交。检测计算与绘制分离，由调用方在帧结算时显式调用 `ArmorDetector::draw()`；跟踪与火控仍在内部调用对应调试子类的 `draw()`。
+`ArmorDebug` 统一持有四个绘制组件，管理窗口布局、采样和单帧提交。检测、跟踪与火控计算不隐式绘图；实机与回放在结算后调用 `ArmorDebug::draw()`。绘制只借用本帧观测及算法状态，不复制目标状态或重复计算位姿、弹道；借用须在下一次计算/reset 前使用完毕。`ArmorDebugBase` 为绘制子类提供窗口名、FPS 统计和图元提交。
 
 | 文件 | 持有者 | 作用 |
 |---|---|---|
 | `armor_debug.hpp/.cpp` | 四个调试子类 | 公共显示操作、窗口布局、无效状态文字 |
-| `visualize/detect_debug.hpp/.cpp` | `ArmorDetector` | 灯条矩形与中心、装甲板角点与轮廓、类别分数、几何比例、计数和 FPS |
-| `visualize/track_debug.hpp/.cpp` | `ArmorTrack` | 跟踪状态、EKF 参数、各板位投影与编号、选中板、旋转中心和 FPS |
-| `visualize/pose_debug.hpp/.cpp` | `ArmorTrack` | 同帧 IMU、首块装甲板位姿、检测轮廓与重投影、平均像素误差 |
-| `visualize/shoot_debug.hpp/.cpp` | `ArmorShoot` | 云台角、指令角、角误差、瞄准模式、水平距离、有效标志和板位 ID |
+| `visualize/detect_debug.hpp/.cpp` | `ArmorDebug` | 灯条矩形与中心、装甲板角点与轮廓、类别分数、几何比例、计数和 FPS |
+| `visualize/track_debug.hpp/.cpp` | `ArmorDebug` | 跟踪状态、EKF 参数、各板位投影与编号、选中板、旋转中心和 FPS |
+| `visualize/pose_debug.hpp/.cpp` | `ArmorDebug` | 同帧 IMU、首块装甲板位姿、检测轮廓与重投影、平均像素误差 |
+| `visualize/shoot_debug.hpp/.cpp` | `ArmorDebug` | 云台角、指令角、角误差、瞄准模式、水平距离、有效标志和板位 ID |
 | `blueprints/generate.py` | 布局维护工具 | 生成 Rerun 的 15 种非空窗口组合，普通运行不需要 Python |
 
 ## 开关与窗口
@@ -32,7 +32,7 @@
 
 ## 状态失效与曲线
 
-`ArmorDebug::unavailable()` 用当前底图和状态文字替换旧叠图，并按已开启的窗口清理曲线。缺姿态时保留检测图；模式未启用时可以一并清理检测图：
+`ArmorDebug::draw()` 缺少跟踪结算输入时保留本帧检测图，清理下游曲线并显示姿态不可用；`mode_unavailable()` 则一并清理检测计数。清理实现是内部辅助函数，不能绕过帧边界直接提交：
 
 - `DetectDebug::clear()`：装甲板、灯条计数归零。
 - `TrackDebug::clear()`：有效标志归零，11 维状态和协方差对角线写入 NaN，避免沿用旧值。

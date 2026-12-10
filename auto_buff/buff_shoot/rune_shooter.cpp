@@ -1,5 +1,4 @@
 #include "rune_shooter.hpp"
-#include "auto_buff/debug/visualize/shoot_debug.hpp"
 
 #include "rm_utils/algorithm/math_tools.hpp"
 #include "rm_utils/algorithm/trajectory.hpp"
@@ -34,9 +33,7 @@ RuneShooter::Config load_shoot_config(const YAML::Node &settings)
 
 struct RuneShooter::Impl
 {
-    ShootDebug shoot_debug;
     Config config;
-    State state;
     rm_utils::Timestamp cycle_start{};
     bool cycle_started         = false;
     std::size_t cycle_progress = 0;
@@ -65,23 +62,23 @@ struct RuneShooter::Impl
     }
 
     // 以解算时间推进 idle/shoot 两阶段；暂停、丢失或换模式由外层 reset 清周期。
-    auto in_idle_phase() -> bool
+    auto in_idle_phase(rm_utils::Timestamp processing_time) -> bool
     {
         if (!cycle_started)
         {
-            cycle_start     = state.timestamp;
+            cycle_start     = processing_time;
             cycle_started   = true;
             cycle_progress  = 0;
             next_cycle_time = config.rune_idle_duration;
         }
-        const double elapsed = std::chrono::duration<double>(state.timestamp - cycle_start).count();
+        const double elapsed = std::chrono::duration<double>(processing_time - cycle_start).count();
         // 对照 RMCS Repeat：跨过边界时只推进一个动作；回到 idle 后从当前时刻重启周期。
         if (elapsed > next_cycle_time)
         {
             cycle_progress = (cycle_progress + 1) % 2;
             if (cycle_progress == 0)
             {
-                cycle_start     = state.timestamp;
+                cycle_start     = processing_time;
                 next_cycle_time = config.rune_idle_duration;
             }
             else
@@ -92,14 +89,15 @@ struct RuneShooter::Impl
         return cycle_progress == 0;
     }
 
-    auto aim(const RuneState &track, rm_utils::Timestamp track_timestamp) -> std::optional<Aimed>
+    auto aim(const RuneState &track, rm_utils::Timestamp track_timestamp,
+             rm_utils::Timestamp processing_time) -> std::optional<Aimed>
     {
         const auto direction        = track.center_in_world();
         const auto distance         = direction.norm();
         const auto initial_fly_time = distance / config.bullet_speed;
         
-        // track_timestamp 是曝光时刻，state.timestamp 是解算时刻；两者之差是处理延迟。
-        const auto stale_time  = std::max(0.0, std::chrono::duration<double>(state.timestamp - track_timestamp).count());
+        // track_timestamp 是曝光时刻，processing_time 是解算时刻；两者之差是处理延迟。
+        const auto stale_time  = std::max(0.0, std::chrono::duration<double>(processing_time - track_timestamp).count());
         const auto fixed_delay = config.fire_delay_time + stale_time;
 
         // 原版先以中心距离估算飞行时间，用该时刻的首个待击符板决定攻击/空闲状态。
@@ -108,9 +106,9 @@ struct RuneShooter::Impl
         {
             auto future = track;
             future.transition(initial_fly_time + fixed_delay);
-            selected = !future.get_aimpoints(state.timestamp).empty();
+            selected = !future.get_aimpoints(processing_time).empty();
             if (selected)
-                idle = in_idle_phase();
+                idle = in_idle_phase(processing_time);
         }
 
         constexpr std::size_t kMaxIterate = 5;
@@ -130,7 +128,7 @@ struct RuneShooter::Impl
             future.transition(fly_time + fixed_delay);
             center = future.center_in_world();
 
-            const auto aimpoints = future.get_aimpoints(state.timestamp);
+            const auto aimpoints = future.get_aimpoints(processing_time);
             if (selected && !aimpoints.empty())
             {
                 target_point = aimpoints.front();
@@ -189,24 +187,14 @@ RuneShooter::RuneShooter(const std::filesystem::path &config_path)
     const auto settings = YAML::LoadFile(config_path.string())["auto_buff"]["shoot"];
 
     pimpl = std::make_unique<Impl>(load_shoot_config(settings));
-    pimpl->shoot_debug.set_enabled(settings["debug"].as<bool>(false));
-}
-
-void RuneShooter::disable_debug() noexcept
-{
-    pimpl->shoot_debug.set_enabled(false);
 }
 
 RuneShooter::~RuneShooter() noexcept = default;
 
-auto RuneShooter::update(State state) -> void
+auto RuneShooter::aim(const RuneState &track, rm_utils::Timestamp track_timestamp,
+                      rm_utils::Timestamp processing_time) -> std::optional<Aimed>
 {
-    pimpl->state = state;
-}
-
-auto RuneShooter::aim(const RuneState &track, rm_utils::Timestamp track_timestamp) -> std::optional<Aimed>
-{
-    return pimpl->aim(track, track_timestamp);
+    return pimpl->aim(track, track_timestamp, processing_time);
 }
 
 auto RuneShooter::reset() noexcept -> void
@@ -217,14 +205,13 @@ auto RuneShooter::reset() noexcept -> void
     pimpl->next_cycle_time = 0.0;
 }
 
-auto RuneShooter::shoot(const auto_buff::TrackResult &track, const cv::Mat &image) -> std::optional<Aimed>
+auto RuneShooter::shoot(const auto_buff::TrackResult &track, rm_utils::Timestamp processing_time) -> std::optional<Aimed>
 {
     std::optional<Aimed> aimed;
     if (track.initialized)
-        aimed = aim(track.state, track.timestamp);
+        aimed = aim(track.state, track.timestamp, processing_time);
     else
         reset();
 
-    pimpl->shoot_debug.draw(track, aimed, image);
     return aimed;
 }

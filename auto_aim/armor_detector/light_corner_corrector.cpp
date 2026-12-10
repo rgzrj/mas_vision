@@ -4,13 +4,13 @@
 namespace auto_aim
 {
 
-void LightCornerCorrector::correctCorners(std::vector<LightBar> &lights, const cv::Mat &gray_img) const noexcept
+void LightCornerCorrector::correctCorners(std::vector<LightBar> &lights, const cv::Mat &gray_img) const
 {
     for (auto &light : lights)
         correctLightbar(light, gray_img);
 }
 
-void LightCornerCorrector::correctLightbar(LightBar &lightbar, const cv::Mat &gray_img) const noexcept
+void LightCornerCorrector::correctLightbar(LightBar &lightbar, const cv::Mat &gray_img) const
 {
     if (gray_img.empty() || gray_img.type() != CV_8UC1) return;
     // 配置参数

@@ -4,7 +4,16 @@ input:
   type: paired                     # paired / media
   path: ../output/record/请填写记录目录/raw.avi
   frames_csv: ../output/record/请填写记录目录/frames.csv
-algorithm_config: ../output/record/请填写记录目录/auto_buff.yaml
+# 默认从 frames_csv 同目录按 pipeline 选择算法快照；显式覆盖路径相对本文件。
+# algorithm_config: ../output/record/某次记录/auto_aim.yaml
+# 普通图片/视频：替换上面的 input；无同步 IMU，仅用于固定相机条件下的算法检查。
+# input:
+#   type: media
+#   media_type: video              # image / video
+#   path: ../tests/data/video/官方/符.avi
+# media 默认使用本文件同目录的 auto_aim.yaml / auto_buff.yaml 与 executor.yaml。
+# display 可选整段覆盖公共后端设置，资源路径相对本文件；不与 executor 逐字段合并。
+# display: {backend: sdl}
 output:
   directory: ../output/replay
 playback:

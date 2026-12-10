@@ -22,7 +22,7 @@ public:
     bool submit(const cv::Mat &image, double seconds, RuneMode mode = RuneMode::unknown) override;
 
 private:
-    // 完成帧解码与精修；颜色、模式过滤和绘制由基类统一处理。
+    // 完成帧解码与精修；颜色与模式过滤由基类统一处理，绘制交给 BuffDebug。
     std::optional<Detection> collect_impl() override;
 
     std::unique_ptr<Inference> inference_;

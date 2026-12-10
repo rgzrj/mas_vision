@@ -6,6 +6,7 @@
 #include <string>
 #include <chrono>
 #include "auto_buff/debug/buff_debug.hpp"
+#include "auto_buff/debug/visualize/detect_debug.hpp"
 #include <yaml-cpp/yaml.h>
 #include <memory>
 #include <thread>
@@ -33,16 +34,20 @@ int main(int argc, char *argv[])
                                  config["input"]["type"].as<std::string>("video"));
         auto &display = rm_utils::Display::getInstance();
         if (detect["common"]["debug"].as<bool>(false))
-            display.start(config["display"], config_path);
+        {
+            const auto executor_path = config_path.parent_path() / "executor.yaml";
+            const auto executor = YAML::LoadFile(executor_path.string());
+            display.start(executor["display"], executor_path);
+        }
         auto debug_config                           = YAML::Clone(config);
         debug_config["auto_buff"]["track"]["debug"] = false;
         debug_config["auto_buff"]["shoot"]["debug"] = false;
         auto_buff::BuffDebug::configure_layout(auto_buff::BuffDebug::enabled_views(debug_config), false);
+        DetectDebug debug(detect["common"]["debug"].as<bool>(false));
         tool::Frame frame;
         while (reader.next(frame))
         {
             display.poll();
-            display.set_time(frame.seconds);
             const auto start = std::chrono::steady_clock::now();
             if (!detector->submit(frame.image, frame.seconds))
                 throw std::runtime_error("Previous frame was not collected");
@@ -52,10 +57,12 @@ int main(int argc, char *argv[])
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 detection = detector->collect();
             }
-            detector->draw(*detection);
+            {
+                const auto display_frame = display.begin_frame(frame.seconds);
+                debug.draw(detection->observation, frame.image);
+            }
             const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
             std::cout << "detect_ms=" << ms << '\n';
-            display.end_frame();
         }
         display.shutdown();
 

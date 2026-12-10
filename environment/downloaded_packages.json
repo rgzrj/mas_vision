@@ -1,0 +1,26 @@
+[
+  {
+    "path": "environment/vendor/aarch64/mvs-sdk-aarch64.tar.gz",
+    "url": "https://github.com/Alliance-Algorithm/hik-mvs/releases/download/v5.0.0-20260421/mvs-sdk-aarch64.tar.gz",
+    "sha256": "7059fa2ca08dbc1c79db59f0a46428237b9af928454ee268b33804836b236b86",
+    "source": "Unofficial mirror of MVS vendor payload; v5.0.0-20260421"
+  },
+  {
+    "path": "environment/vendor/x86_64/mvs-sdk-x86_64.tar.gz",
+    "url": "https://github.com/Alliance-Algorithm/hik-mvs/releases/download/v5.0.0-20260421/mvs-sdk-x86_64.tar.gz",
+    "sha256": "fee2296619a76e2302c86933c0d02f9ab38d3d7b01096ad6b1a9192839b17932",
+    "source": "Unofficial mirror of MVS vendor payload; v5.0.0-20260421"
+  },
+  {
+    "path": "environment/sources/SDL2-2.30.9.tar.gz",
+    "url": "https://github.com/libsdl-org/SDL/releases/download/release-2.30.9/SDL2-2.30.9.tar.gz",
+    "sha256": "24b574f71c87a763f50704bbb630cbe38298d544a1f890f099a4696b1d6beba4",
+    "source": "SDL official release 2.30.9"
+  },
+  {
+    "path": "environment/sources/json-3.11.3.tar.xz",
+    "url": "https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz",
+    "sha256": "d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d",
+    "source": "nlohmann/json official release 3.11.3"
+  }
+]

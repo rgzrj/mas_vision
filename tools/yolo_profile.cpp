@@ -85,7 +85,6 @@ int main(int argc, char *argv[])
         { return std::filesystem::absolute(config_path.parent_path() / tool::from_utf8(value)).lexically_normal(); };
         cv::setNumThreads(1);
         auto_buff::YoloDetector detector(config, config_path.parent_path());
-        detector.disable_debug(); // 测速不构建图元，也不调用显示编码。
         auto_buff::start_tracy(); // YAML 已校验开启；测试入口管理客户端生命周期。
         tool::MediaReader reader(resolve(config["input"]["path"].as<std::string>()),
                                  config["input"]["type"].as<std::string>("video"));

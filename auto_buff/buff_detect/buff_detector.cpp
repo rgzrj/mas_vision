@@ -2,7 +2,6 @@
 
 #include "traditional/traditional.hpp"
 #include "yolo/yolo.hpp"
-#include "auto_buff/debug/visualize/detect_debug.hpp"
 #include "mas_log.hpp"
 #include "yolo/timing.hpp"
 
@@ -52,15 +51,9 @@ BuffDetector::BuffDetector(const YAML::Node &config)
         throw std::runtime_error("detect.common.color must be red or blue");
 
     color_ = name == "blue" ? EnemyColor::BLUE : EnemyColor::RED;
-    debug_ = std::make_unique<DetectDebug>(common["debug"].as<bool>(false));
 }
 
 BuffDetector::~BuffDetector() = default;
-
-void BuffDetector::disable_debug()
-{
-    debug_->set_enabled(false);
-}
 
 std::optional<BuffDetector::Detection> BuffDetector::collect()
 {
@@ -71,24 +64,19 @@ std::optional<BuffDetector::Detection> BuffDetector::collect()
     return result;
 }
 
-void BuffDetector::draw(const Detection &detection)
-{
-    debug_->draw(detection, detection.image);
-}
-
 void filter_rune_observations(BuffDetector::Detection &detection, RuneMode mode, EnemyColor color)
 {
     detection.mode = mode;
-    std::erase_if(detection.boards,
+    std::erase_if(detection.observation.boards,
                   [&](const Board &board)
                   {
                       return board.color != color ||
                              (mode == RuneMode::big && board.appearance == Appearance::single_ring) ||
                              (mode == RuneMode::small && board.appearance == Appearance::big_activated);
                   });
-    std::erase_if(detection.light_arms,
+    std::erase_if(detection.observation.light_arms,
                   [&](const LightArm &arm) { return mode == RuneMode::small || arm.color != color; });
-    std::erase_if(detection.markers,
+    std::erase_if(detection.observation.markers,
                   [&](const RuneIcon &marker) { return marker.color != EnemyColor::UNKNOWN && marker.color != color; });
 }
 } // namespace auto_buff

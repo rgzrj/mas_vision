@@ -43,9 +43,9 @@ void save_model(const std::filesystem::path &path)
 
 void check(const auto_buff::BuffDetector::Detection &result, auto_buff::EnemyColor color, auto_buff::RuneMode mode)
 {
-    tests::require(result.mode == mode && result.boards.size() == 1 && result.boards[0].color == color,
+    tests::require(result.mode == mode && result.observation.boards.size() == 1 && result.observation.boards[0].color == color,
                    "Frame color/mode was replaced by later settings");
-    tests::require(cv::norm(result.boards[0].center - cv::Point2d(100, 100)) < 1e-4,
+    tests::require(cv::norm(result.observation.boards[0].center - cv::Point2d(100, 100)) < 1e-4,
                    "Shared preprocessing/decoding changed point geometry");
 }
 } // namespace
@@ -111,7 +111,7 @@ TEST_MAIN
                 detector->BuffDetector_Set_Color(EnemyColor::RED);
                 tests::require(detector->submit(blue, 3), "CPU slot was not released");
                 auto empty = collect(*detector);
-                tests::require(empty.boards.empty() && empty.seconds == 3, "Empty observations lost the frame");
+                tests::require(empty.observation.boards.empty() && empty.seconds == 3, "Empty observations lost the frame");
             }
 
             configure("AUTO", false);

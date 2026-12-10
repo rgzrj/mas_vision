@@ -3,6 +3,10 @@
 #include "visualize/detect_debug.hpp"
 #include "visualize/shoot_debug.hpp"
 #include "visualize/track_debug.hpp"
+#include "visualize/pose_debug.hpp"
+#include "auto_aim/armor_detector/armor_detector.hpp"
+#include "auto_aim/armor_track/armor_track.hpp"
+#include "auto_aim/armor_shoot/armor_shoot.hpp"
 
 #include <array>
 #include <chrono>
@@ -64,20 +68,53 @@ void ArmorDebug::unavailable(const cv::Mat &image, unsigned views, const std::st
             display.display_add(names[i], image, {{status, 20, 20, 24, {255, 220, 0, 255}, 1, true}});
 }
 
-ArmorDebug::ArmorDebug(const std::filesystem::path &config)
-    : views_(enabled_views(YAML::LoadFile(config.string())))
+struct ArmorDebug::Impl
 {
-    configure_layout(views_, true);
+    explicit Impl(unsigned views)
+        : detect(views & 1), track(views & 2), pose(views & 8), shoot(views & 4)
+    {
+    }
+    DetectDebug detect;
+    TrackDebug track;
+    PoseDebug pose;
+    ShootDebug shoot;
+};
+
+ArmorDebug::ArmorDebug(const std::filesystem::path &config, bool realtime)
+    : views_(enabled_views(YAML::LoadFile(config.string()))), impl_(std::make_unique<Impl>(views_))
+{
+    if (realtime) configure_layout(views_, true);
 }
+
+ArmorDebug::~ArmorDebug() = default;
 
 rm_utils::Display::Frame ArmorDebug::begin_frame(std::chrono::steady_clock::time_point timestamp) const
 {
     return views_ ? rm_utils::Display::getInstance().begin_frame(timestamp) : rm_utils::Display::Frame{};
 }
 
-void ArmorDebug::pose_unavailable(const cv::Mat &image) const
+void ArmorDebug::draw(std::chrono::steady_clock::time_point timestamp, const cv::Mat &image,
+                       const ArmorDetector &detector, std::optional<Tracking> tracking)
 {
-    unavailable(image, views_, "Pose unavailable");
+    if (!views_) return;
+    const auto frame = begin_frame(timestamp);
+    const auto observed = detector.observations();
+    impl_->detect.draw(image, observed.armors, observed.lights);
+    if (!tracking)
+    {
+        unavailable(image, views_, "Pose unavailable");
+        return;
+    }
+    impl_->track.draw(image, tracking->armors, tracking->tracker);
+    impl_->pose.draw(image, tracking->armors, tracking->tracker.armor_pose());
+    impl_->shoot.draw(image, tracking->target, tracking->aimed, tracking->shooter.aim_point(),
+                       tracking->tracker.armor_pose().Get_R_gimbal2world());
+}
+
+void ArmorDebug::mode_unavailable(std::chrono::steady_clock::time_point timestamp, const cv::Mat &image) const
+{
+    const auto frame = begin_frame(timestamp);
+    unavailable(image, views_, "Mode unavailable", true);
 }
 
 ArmorDebugBase::ArmorDebugBase(bool enabled, const std::string &window_name)

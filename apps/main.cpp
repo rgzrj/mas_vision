@@ -36,9 +36,10 @@ int main(int argc, char **argv)
 
     try
     {
-        std::filesystem::current_path(rm_utils::project_root());
+        const auto project = rm_utils::project_root();
         if (argc > 1)
         {
+            std::filesystem::current_path(project);
             third_party::MasLog::init("logs/mas_vision.log");
             const std::string command = argv[1];
             if (command == "calibrate_camera")
@@ -59,7 +60,9 @@ int main(int argc, char **argv)
                 return command == "--help" ? 0 : 1;
             }
         }
-        const auto output = tool::create_session_directory("output/live");
+        const auto output = tool::create_session_directory(project / "output/live");
+        // SDK 初始化按工作目录创建文件，统一归入本次运行输出；在启动后台任务前设置。
+        std::filesystem::current_path(output);
         third_party::MasLog::init(tool::utf8(output / "app.log"));
         MAS_LOG_INFO("Mas Vision System Start");
 
@@ -67,17 +70,20 @@ int main(int argc, char **argv)
         cv::setNumThreads(1);
 
         // 显示模块。
-        const std::filesystem::path aim_config_path  = "config/auto_aim.yaml";
-        const std::filesystem::path buff_config_path = "config/auto_buff.yaml";
+        const auto config_dir       = project / "config";
+        const auto aim_config_path  = config_dir / "auto_aim.yaml";
+        const auto buff_config_path = config_dir / "auto_buff.yaml";
+        const auto executor_path    = config_dir / "executor.yaml";
 
         auto &display = rm_utils::Display::getInstance();
-        display.start(buff_config_path, output);
+        display.start(executor_path, output);
 
         {
-            auto camera = hardware::Camera::create("config/hikcamera.yaml");
+            auto camera = hardware::Camera::create(config_dir / "hikcamera.yaml");
             if (!camera->open()) MAS_LOG_WARN("Initial camera connection failed; waiting for driver reconnect");
             
-            auto &serial = UserSerial::getInstance("config/serial_config.yaml");
+            UserSerial serial(tool::utf8(config_dir / "serial_config.yaml"));
+            hardware::PosePool poses(serial.dataTimeout());
             runtime::VisionCommand commands;
             BS::thread_pool        pool(2);
 
@@ -101,9 +107,10 @@ int main(int argc, char **argv)
                         });
                 };
                 // 相机内部采集；串口与视觉各一个常驻任务。
-                auto serial_future = submit_task([&] { runtime::serial_worker_func(serial, commands); });
+                auto serial_future = submit_task([&] { runtime::serial_worker_func(serial, poses, commands); });
                 auto vision_future = submit_task(
-                    [&] { runtime::vision_worker_func(serial, commands, *camera, aim_config_path, buff_config_path); });
+                    [&] { runtime::vision_worker_func(poses, commands, *camera, executor_path,
+                                                       aim_config_path, buff_config_path); });
 
                 MAS_LOG_INFO("Thread pool created with {} threads; output: {}", pool.get_thread_count(),
                              tool::utf8(output));

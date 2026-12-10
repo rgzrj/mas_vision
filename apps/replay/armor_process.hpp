@@ -3,6 +3,7 @@
 #include "auto_aim/armor_track/armor_track.hpp"
 #include "auto_aim/armor_shoot/armor_shoot.hpp"
 #include <filesystem>
+#include "auto_aim/debug/armor_debug.hpp"
 namespace app
 {
 using auto_aim::ArmorDetector;
@@ -22,9 +23,10 @@ struct ArmorModules
     ArmorDetector detector;
     ArmorTrack tracker;
     ArmorShoot shooter;
+    auto_aim::ArmorDebug debug;
     explicit ArmorModules(const std::filesystem::path &config)
         : detector(config.string()), tracker(config.string(), (config.parent_path() / "hikcamera.yaml").string()),
-          shooter(config.string())
+          shooter(config.string()), debug(config, false)
     {
     }
     void reset()

@@ -40,28 +40,27 @@ int main(int argc, char *argv[])
         const auto output = tool::create_session_directory(rm_utils::project_root() / "output/profiling");
         third_party::MasLog::init(tool::utf8(output / "serial_test.log"));
         std::cout << "Output: " << tool::utf8(output) << '\n';
-        auto &serial = UserSerial::getInstance(tool::utf8(std::filesystem::absolute(tool::from_utf8(argv[1]))));
+        UserSerial serial(tool::utf8(std::filesystem::absolute(tool::from_utf8(argv[1]))));
         if (!serial.isConnectedStatus())
             throw std::runtime_error("Cannot open serial device");
         interrupted = 0;
         std::signal(SIGINT, stop_signal);
         const auto start = std::chrono::steady_clock::now();
         auto next_print  = start;
-        hardware::PoseHistory poses;
+        hardware::PosePool poses(serial.dataTimeout());
         while (
             !interrupted &&
             (seconds == 0 || std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < seconds))
         {
-            serial.receiveSerial();
-            serial.pollPose(poses);
+            serial.receiveSerial(poses);
             const auto now = std::chrono::steady_clock::now();
             if (now >= next_print)
             {
-                std::cout << "mode=" << int(serial.getVisionMode()) << " age_ms=" << serial.quaternionAgeMs();
-                const auto pose = serial.latestPose();
-                if (pose.valid && pose.sample)
+                const auto pose = poses.latest();
+                std::cout << "mode=" << int(serial.getVisionState().mode) << " alive=" << poses.alive(now);
+                if (pose)
                 {
-                    const auto &q = pose.sample->quaternion;
+                    const auto &q = pose->quaternion;
                     std::cout << " q_wxyz=" << q.w() << ',' << q.x() << ',' << q.y() << ',' << q.z();
                 }
                 std::cout << '\n';
@@ -70,7 +69,7 @@ int main(int argc, char *argv[])
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         g_shutdown          = true;
-        const bool received = serial.hasReceivedData();
+        const bool received = poses.latest().has_value();
         serial.closeSerial();
         if (!received)
             throw std::runtime_error("No valid pose packets received");

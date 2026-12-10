@@ -2,7 +2,7 @@
 include_guard(GLOBAL)
 
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    message(FATAL_ERROR "mas_vision targets Linux only. Build on Ubuntu with GCC >= 13; see README_LINUX.md.")
+    message(FATAL_ERROR "mas_vision targets Linux only. Build on Ubuntu with GCC >= 13; see README.md.")
 endif()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 13)
     message(FATAL_ERROR "RMCS needs GCC >= 13 and its C++23 standard library")

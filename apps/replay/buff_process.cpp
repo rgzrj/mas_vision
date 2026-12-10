@@ -35,21 +35,21 @@ auto_buff::TrackResult process_buff_frame(BuffModules &modules, const BuffFrame 
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
         detection = modules.detector->collect();
     }
-    modules.detector->draw(*detection);
     if (frame.require_pose && !frame.imu_orientation)
     {
         modules.reset();
+        modules.debug.draw(frame.exposure_timestamp, frame.image, detection->observation);
         auto_buff::TrackResult missing;
         missing.status = "waiting_for_pose";
         return missing;
     }
     if (frame.imu_orientation)
         modules.tracker.set_imu_orientation(*frame.imu_orientation);
-    auto tracking = modules.tracker.update(*detection, detection->seconds, detection->image);
+    auto tracking = modules.tracker.update(detection->observation, detection->seconds);
     // 回放固定使用记录时刻，暂停、单步和播放速度不改变火控提前量。
-    if (tracking.initialized)
-        modules.shooter.update({tracking.timestamp});
-    modules.shooter.shoot(tracking, frame.image);
+    const auto aimed = modules.shooter.shoot(tracking, tracking.timestamp);
+    modules.debug.draw(frame.exposure_timestamp, frame.image, detection->observation,
+                       auto_buff::BuffDebug::Tracking{tracking, aimed});
     return tracking;
 }
 } // namespace app

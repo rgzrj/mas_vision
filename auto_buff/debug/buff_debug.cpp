@@ -20,13 +20,6 @@ unsigned BuffDebug::enabled_views(const YAML::Node &config)
     return unsigned(detect) | (unsigned(track) << 1) | (unsigned(shoot) << 2);
 }
 
-unsigned BuffDebug::configure_layout(const std::filesystem::path &config_path)
-{
-    const auto views = enabled_views(YAML::LoadFile(config_path.string()));
-    configure_layout(views, true);
-    return views;
-}
-
 void BuffDebug::configure_layout(unsigned mask, bool realtime)
 {
     // 三个阶段各自保留原来的窗口名和 HUD 高度。
@@ -45,16 +38,46 @@ void BuffDebug::configure_layout(unsigned mask, bool realtime)
         display.layout(views, kBuffBlueprints[mask]);
 }
 
-BuffDebug::BuffDebug(const std::filesystem::path &config) : views_(configure_layout(config)) {}
+struct BuffDebug::Impl
+{
+    explicit Impl(unsigned views) : detect(views & 1), track(views & 2), shoot(views & 4) {}
+    DetectDebug detect;
+    TrackDebug track;
+    ShootDebug shoot;
+};
+
+BuffDebug::BuffDebug(const std::filesystem::path &config, bool realtime)
+    : views_(enabled_views(YAML::LoadFile(config.string()))), impl_(std::make_unique<Impl>(views_))
+{
+    if (realtime) configure_layout(views_, true);
+}
+
+BuffDebug::~BuffDebug() = default;
 
 rm_utils::Display::Frame BuffDebug::begin_frame(std::chrono::steady_clock::time_point timestamp) const
 {
     return views_ ? rm_utils::Display::getInstance().begin_frame(timestamp) : rm_utils::Display::Frame{};
 }
 
-void BuffDebug::pose_unavailable(const cv::Mat &image) const
+void BuffDebug::draw(std::chrono::steady_clock::time_point timestamp, const cv::Mat &image,
+                     const RuneObservation &detection, std::optional<Tracking> tracking)
 {
-    unavailable(image, views_, "Pose unavailable");
+    if (!views_) return;
+    const auto frame = begin_frame(timestamp);
+    impl_->detect.draw(detection, image);
+    if (!tracking)
+    {
+        unavailable(image, views_, "Pose unavailable");
+        return;
+    }
+    impl_->track.draw(tracking->tracking, image);
+    impl_->shoot.draw(tracking->tracking, tracking->aimed, image);
+}
+
+void BuffDebug::mode_unavailable(std::chrono::steady_clock::time_point timestamp, const cv::Mat &image) const
+{
+    const auto frame = begin_frame(timestamp);
+    unavailable(image, views_, "Mode unavailable", true);
 }
 
 BuffDebugBase::BuffDebugBase(bool enabled, const std::string &window_name)

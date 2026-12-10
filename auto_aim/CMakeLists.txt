@@ -1,4 +1,4 @@
-# MAS 装甲板算法按YAML开关直接调用visualize；SDL事件仍由主线程处理。
+# 装甲板计算与绘制分离，ArmorDebug 统一组织可视化；SDL 事件由主线程处理。
 add_library(auto_aim STATIC
     armor_detector/armor_detector.cpp
     armor_detector/light_corner_corrector.cpp

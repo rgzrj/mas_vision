@@ -1,0 +1,12 @@
+# 实机能力与公共显示设置；录制、回放只复用 display，不套用实机时限或能力开关。
+enable_buff: true                  # false 不读取打符私有配置、不构造打符管线。
+runtime:
+  max_runtime_s: 0                 # 0 持续运行；正值用于有界调试。
+
+display:
+  backend: sdl                     # sdl / rerun
+  image_encoding: jpeg             # 仅 rerun：jpeg / bgr。
+  hud_encoding: png                # 仅 rerun：png / bgra。
+  spawn: true                      # 仅 rerun：本机启动 Viewer。
+  # recording: debug.rrd           # 相对本文件；省略则写入本次输出目录。
+  # address: rerun+http://192.168.1.10:9876/proxy

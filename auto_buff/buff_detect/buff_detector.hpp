@@ -6,7 +6,6 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
-#include <vector>
 
 namespace YAML
 {
@@ -15,22 +14,19 @@ class Node;
 
 namespace auto_buff
 {
-class DetectDebug;
-
 // 传统检测和 YOLO 的统一入口；仅由一个算法线程提交和收取。
 class BuffDetector
 {
 public:
     struct Detection
     {
+        RuneObservation observation; // 本帧过滤后的二维观测，独立拥有数据。
+
         RuneMode mode    = RuneMode::unknown;
         EnemyColor color = EnemyColor::RED;
         cv::Mat image;        // 共享对应原图，像素保持只读。
         double seconds = 0.0; // 曝光或媒体时间，单位秒。
 
-        std::vector<RuneIcon> markers;
-        std::vector<Board> boards;
-        std::vector<LightArm> light_arms;
         cv::Mat mask;
     };
 
@@ -62,18 +58,10 @@ public:
      */
     std::optional<Detection> collect();
 
-    /**
-     * @brief 绘制已收取的检测结果；调用方先检查帧有效性并设置显示时间。
-     * @note 内部遵守 debug 开关和显示采样，不修改原图。
-     */
-    void draw(const Detection &detection);
-
     void BuffDetector_Set_Color(EnemyColor color)
     {
         color_ = color;
     }
-
-    void disable_debug();
 
 protected:
     explicit BuffDetector(const YAML::Node &config);
@@ -91,7 +79,6 @@ protected:
 
 private:
     EnemyColor color_ = EnemyColor::RED;
-    std::unique_ptr<DetectDebug> debug_;
 };
 
 /**

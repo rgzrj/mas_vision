@@ -74,8 +74,8 @@ BuffDetector::Detection TraditionalDetector::detect_impl(const cv::Mat &image, R
     auto elements           = detector_.detect(image);
 
     // R 评分仅供候选排序，不提前淘汰几何上可能正确的低分 R。
-    result.markers = std::move(elements.icons);
-    for (auto &icon : result.markers)
+    result.observation.markers = std::move(elements.icons);
+    for (auto &icon : result.observation.markers)
         icon.color = target_color;
 
     for (const auto &target : elements.bullseyes)
@@ -99,7 +99,7 @@ BuffDetector::Detection TraditionalDetector::detect_impl(const cv::Mat &image, R
             board.features_valid &=
                 point.x >= 1 && point.y >= 1 && point.x < image.cols - 1 && point.y < image.rows - 1;
         }
-        result.boards.push_back(board);
+        result.observation.boards.push_back(board);
     }
     if (save_masks_)
         auto_buff::extract_channel(image, target_color, result.mask);

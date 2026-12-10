@@ -3,7 +3,6 @@
 #include "auto_buff/buff_track/track_types.hpp"
 #include "rm_utils/pimpl.hpp"
 
-#include <opencv2/core/mat.hpp>
 #include <optional>
 #include <filesystem>
 
@@ -30,11 +29,6 @@ public:
         double rune_shoot_duration = 0.2;   // s
     };
 
-    struct State
-    {
-        rm_utils::Timestamp timestamp{}; // 当前解算时刻；回放使用记录时间，实机使用当前 steady_clock。
-    };
-
     struct Aimed
     {
         double aim_yaw         = 0.0; // 目标绝对 yaw，rad，左为正；不是相对当前云台角的增量。
@@ -59,25 +53,23 @@ public:
     /// 实机/回放入口：模块内部读取 shoot 参数。
     explicit RuneShooter(const std::filesystem::path &config_path);
 
-    /// 更新解算时钟；在本次 aim 或 shoot 调用前设置。
-    auto update(State state) -> void;
-
     /**
      * @brief 外推待击板并迭代飞行时间，输出目标角和发射建议。
      * @param track 曝光时刻的世界系跟踪状态；内部使用副本外推，不改变 EKF。
      * @param track_timestamp 此状态对应的曝光时刻，用于补偿已过去的处理时间。
+     * @param processing_time 本次解算时间；实机用当前 steady_clock，回放用记录时间。
      * @return 弹道解；不可达时为空，未预热或没有待击板时只瞄符中心并禁止发弹。
      * @note 此模块只计算，不访问串口或设备。
      */
-    auto aim(const RuneState &track, rm_utils::Timestamp track_timestamp) -> std::optional<Aimed>;
+    auto aim(const RuneState &track, rm_utils::Timestamp track_timestamp,
+             rm_utils::Timestamp processing_time) -> std::optional<Aimed>;
 
     /**
-     * @brief 根据跟踪结果解算或重置火控；开启调试时在模块内部提交结果。
+     * @brief 根据跟踪结果解算或重置火控，不提交显示。
      * @param track 本帧跟踪结果；未初始化时重置发弹周期。
+     * @param processing_time 本次解算时间，与跟踪时间使用同一时钟。
      */
-    auto shoot(const auto_buff::TrackResult &track, const cv::Mat &image = {}) -> std::optional<Aimed>;
-
-    void disable_debug() noexcept;
+    auto shoot(const auto_buff::TrackResult &track, rm_utils::Timestamp processing_time) -> std::optional<Aimed>;
 
     /// 清空 idle/shoot 周期；模型丢失、换模式或重新初始化时调用。
     auto reset() noexcept -> void;

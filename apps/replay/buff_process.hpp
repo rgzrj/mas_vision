@@ -3,21 +3,23 @@
 #include "auto_buff/buff_detect/buff_detector.hpp"
 #include "auto_buff/buff_track/track/buff_tracker.hpp"
 #include "auto_buff/buff_shoot/rune_shooter.hpp"
+#include "auto_buff/debug/buff_debug.hpp"
 #include <filesystem>
 #include <stdexcept>
 
 namespace app
 {
-// 仅供离线回放装配；实机直接在 vision_thread 中持有三个模块。
+// 仅供离线回放装配；实机由 BuffPipeline 组织算法与绘制。
 struct BuffModules
 {
     std::unique_ptr<auto_buff::BuffDetector> detector;
     auto_buff::RmcsTracker tracker;
     auto_buff::RuneShooter shooter;
+    auto_buff::BuffDebug debug;
 
     explicit BuffModules(const std::filesystem::path &config)
         : detector(auto_buff::BuffDetector::create(config)), tracker(config, config.parent_path() / "hikcamera.yaml"),
-          shooter(config)
+          shooter(config), debug(config, false)
     {
         if (!detector)
             throw std::runtime_error("Replay detector could not be created");

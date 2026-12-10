@@ -115,6 +115,8 @@ void Display::start(const std::filesystem::path &config_path, const std::filesys
 void Display::start(const YAML::Node &settings, const std::filesystem::path &config_path,
                     const std::filesystem::path &output)
 {
+    if (settings && !settings.IsMap())
+        throw std::runtime_error("display must be a map in " + config_path.string());
     const auto backend = settings["backend"].as<std::string>("sdl");
     std::filesystem::path file;
 

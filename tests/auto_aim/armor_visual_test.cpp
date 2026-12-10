@@ -36,6 +36,7 @@ std::vector<Panel> panels;
 std::vector<rm_utils::DisplayView> views;
 std::map<std::string, double> series;
 std::size_t scalar_calls = 0;
+double display_time = -1;
 bool draw_image = true, record_values = true;
 bool text_contains(const Panel &panel, const std::string &value)
 {
@@ -61,7 +62,7 @@ void Display::layout(const std::vector<DisplayView> &value, std::span<const unsi
 {
     views = value;
 }
-void Display::set_time(double) {}
+void Display::set_time(double seconds) { display_time = seconds; }
 void Display::register_layout(const std::string &, const std::vector<DisplayView> &value,
                               std::span<const unsigned char>)
 {
@@ -190,7 +191,7 @@ int main()
                         text_contains(panels.back(), "Gimbal YPR: [-90.00, 45.00, 0.00]"),
                     "Pose values were truncated or radians were displayed as degrees");
             ArmorTrack tracker(path.string(), (root / "config/hikcamera.yaml").string());
-            tracker.armor_pose().set_R_gimbal2world(Eigen::Quaterniond::Identity());
+            tracker.set_imu_orientation(Eigen::Quaterniond::Identity());
             const auto time  = std::chrono::steady_clock::now();
             const auto ready = tracker.track(armors, time, image);
             require(!ready && tracker.target_state(), "Synthetic sample did not enter tracker warm-up");
@@ -250,12 +251,13 @@ int main()
             }
             ArmorDetector detector(path.string());
             ArmorShoot shooter(path.string());
+            ArmorDebug debug(path);
             panels.clear();
             require(ArmorDebug::enabled_views(config) == 0, "Disabled YAML flags enabled a view");
             auto empty        = detector.ArmorDetect(image);
-            detector.draw(image);
             const auto absent = tracker.track(empty, time + std::chrono::milliseconds(20), image);
-            shooter.shoot(absent, time, Eigen::Matrix3d::Identity(), time, image);
+            const auto absent_aim = shooter.shoot(absent, time, Eigen::Matrix3d::Identity(), time);
+            debug.draw(time, image, detector, ArmorDebug::Tracking{tracker, shooter, absent, absent_aim, empty});
             require(panels.empty(), "Disabled module debug generated a panel");
             aim["armor_detector"]["debug"]          = true;
             aim["armor_track"]["armor_track_debug"] = true;
@@ -265,32 +267,39 @@ int main()
             ArmorDetector on_detector(path.string());
             ArmorTrack on_tracker(path.string(), (root / "config/hikcamera.yaml").string());
             ArmorShoot on_shooter(path.string());
+            ArmorDebug on_debug(path);
             const auto mask = ArmorDebug::enabled_views(config);
             ArmorDebug::configure_layout(mask, false);
             require(mask == 15 && views.size() == 4, "YAML layout lost a requested view");
             panels.clear();
             empty             = on_detector.ArmorDetect(image);
-            on_detector.draw(image);
             const auto target = on_tracker.track(empty, time, image);
-            const auto packet = on_shooter.shoot(target, time, Eigen::Matrix3d::Identity(), time, image);
+            const auto packet = on_shooter.shoot(target, time, Eigen::Matrix3d::Identity(), time);
+            require(panels.empty(), "Algorithm computation implicitly submitted a panel");
+            on_debug.draw(time, image, on_detector,
+                           ArmorDebug::Tracking{on_tracker, on_shooter, target, packet, empty});
             static_assert(std::is_same_v<std::remove_cv_t<decltype(packet)>, AimResult>);
             require(panels.size() == 4 && text_contains(panels[0], "Armors: 0") &&
                         text_contains(panels.back(), "No Target"),
-                    "Explicit detector drawing and internal track/shoot drawing did not draw each stage");
+                    "Unified drawing did not submit each enabled stage");
             panels.clear();
-            on_detector.disable_debug();
-            on_tracker.disable_debug();
-            on_shooter.disable_debug();
+            on_debug.draw(time, image, on_detector);
+            require(panels.size() == 4 && text_contains(panels[1], "Pose unavailable"),
+                    "Missing pose did not preserve detection and clear downstream views");
+            panels.clear();
+            on_debug.disable();
             empty = on_detector.ArmorDetect(image);
-            on_detector.draw(image);
-            on_tracker.track(empty, time, image);
-            on_shooter.shoot({}, time, Eigen::Matrix3d::Identity(), time, image);
+            const auto disabled_target = on_tracker.track(empty, time, image);
+            const auto disabled_aim = on_shooter.shoot(disabled_target, time, Eigen::Matrix3d::Identity(), time);
+            on_debug.draw(time, image, on_detector,
+                           ArmorDebug::Tracking{on_tracker, on_shooter, disabled_target, disabled_aim, empty});
             require(panels.empty(), "Replay display=false failed to suppress direct module drawing");
             TrackDebug::plot(three_plates);
             ShootDebug::plot({true, .1f, .2f, 1});
             const auto before_status = scalar_calls;
-            ArmorDebug::unavailable(image, mask, "Pose unavailable");
-            require(panels.size() == 3 && text_contains(panels.back(), "Pose unavailable"),
+            ArmorDebug status_debug(path);
+            status_debug.draw(time, image, on_detector);
+            require(panels.size() == 4 && text_contains(panels.back(), "Pose unavailable"),
                     "Missing pose retained old panels");
             require(scalar_calls > before_status, "Unavailable state did not clear derived curve data");
             require(series.at("armor/track/valid") == 0 && std::isnan(series.at("armor/track/position/x_m")) &&
@@ -300,9 +309,17 @@ int main()
                         series.at("armor/shoot/state/fire") == 0,
                     "Unavailable state retained old aim or fire state");
             detect_view.draw(image, armors, lights);
-            ArmorDebug::unavailable({}, mask, "mode_inactive", true);
+            status_debug.mode_unavailable(time);
             require(series.at("armor/detect/count/armors") == 0 && series.at("armor/detect/count/lights") == 0,
                     "Inactive mode retained old detector counts");
+            const auto panel_count = panels.size();
+            const auto switched_at = std::chrono::steady_clock::time_point(std::chrono::seconds(42));
+            ArmorDebug mode_debug(path);
+            mode_debug.mode_unavailable(switched_at);
+            require(display_time == 42 && panels.size() == panel_count &&
+                        series.at("armor/track/valid") == 0 &&
+                        std::isnan(series.at("armor/track/position/x_m")),
+                    "Mode deactivation used an old timestamp, redrew an image or retained track values");
             panels.clear();
             {
                 static_assert(std::is_base_of_v<auto_buff::BuffDebugBase, auto_buff::DetectDebug>);
@@ -316,8 +333,8 @@ int main()
                 ring.appearance = auto_buff::Appearance::single_ring;
                 result.boards.push_back(ring);
                 const auto detection = tests::detect(detector, image, 2, auto_buff::RuneMode::big);
-                detector.draw(detection);
-                require(detection.boards.empty() && panels.size() == 1 && text_contains(panels.front(), "boards=0"),
+                auto_buff::DetectDebug(true).draw(detection.observation, image);
+                require(detection.observation.boards.empty() && panels.size() == 1 && text_contains(panels.front(), "boards=0"),
                         "Detector drew before mode filtering");
                 require(std::count_if(panels.front().texts.begin(), panels.front().texts.end(),
                                       [](const auto &text) { return text.image_overlay; }) == 3 &&
@@ -327,22 +344,28 @@ int main()
                                         }),
                         "Target labels expanded the detect HUD background over the image");
                 auto_buff::RmcsTracker rune(root / "config/hikcamera.yaml", YAML::Load("debug: true"));
-                const auto track       = rune.update(detection, 2, image);
+                const auto track       = rune.update(detection.observation, 2);
                 const auto buff_config = temporary.path / "buff_shoot.yaml";
-                std::ofstream(buff_config) << "auto_buff: {shoot: {debug: true}}\n";
+                std::ofstream(buff_config) << "auto_buff: {detect: {common: {debug: true}}, track: {debug: true}, shoot: {debug: true}}\n";
                 auto_buff::RuneShooter fire(buff_config);
-                fire.shoot(track, image);
+                auto_buff::BuffDebug buff_debug(buff_config, false);
+                const auto aimed = fire.shoot(track, time);
+                require(panels.size() == 1, "Buff computation implicitly drew a frame");
+                panels.clear();
+                buff_debug.draw(time, image, detection.observation, auto_buff::BuffDebug::Tracking{track, aimed});
                 require(panels.size() == 3 && panels[1].name == "track" && panels[2].name == "shoot",
-                        "Algorithm-owned debug did not submit all three stage windows");
+                        "Unified buff drawing did not submit all three stages");
+                panels.clear();
+                buff_debug.draw(time, image, detection.observation);
+                require(panels.size() == 3 && text_contains(panels[1], "Pose unavailable"),
+                        "Missing buff pose did not preserve detection and clear downstream views");
                 const auto count = panels.size();
-                detector.disable_debug();
-                rune.disable_debug();
-                fire.disable_debug();
+                buff_debug.disable();
                 const auto disabled_detection = tests::detect(detector, image, 3);
-                detector.draw(disabled_detection);
-                rune.update(detection, 3, image);
-                fire.shoot(track, image);
-                require(panels.size() == count, "Disabled module debug still drew a frame");
+                rune.update(detection.observation, 3);
+                fire.shoot(track, time);
+                buff_debug.draw(time, image, disabled_detection.observation);
+                require(panels.size() == count, "Disabled buff debug still drew a frame");
                 // 模型投影依特征 ID 连线，不按观测向量排列；替代已删除的视频标注检查。
             auto_buff::TrackResult overlay;
             overlay.initialized = true;
@@ -356,7 +379,8 @@ int main()
             overlay.predicted[0].feature_id = 2;
             track_view.draw(overlay, image);
             require(panels.back().lines.empty(), "Duplicate feature IDs produced a misleading polygon");
-            auto_buff::BuffDebug::unavailable({}, 6, "mode_inactive");
+            auto_buff::BuffDebug status_debug(buff_config, false);
+            status_debug.mode_unavailable(time);
                 require(series.at("track/ready") == 0 && std::isnan(series.at("track/ekf/x_m")) &&
                             series.at("shoot/should_shoot") == 0 && std::isnan(series.at("shoot/yaw_rad")),
                         "Invalid buff state retained old curves or firing advice");
@@ -370,7 +394,7 @@ int main()
                     pose_view.draw(image, armors, pose);
                     auto_buff::ShootDebug(true).draw(track, {}, image);
                     auto_aim::ShootDebug(true).draw(image, {}, {}, point, pose.Get_R_gimbal2world());
-                    auto_buff::DetectDebug(true).draw(detection, image);
+                    auto_buff::DetectDebug(true).draw(detection.observation, image);
                 };
                 auto before_panels = panels.size();
                 const auto before_values = scalar_calls;

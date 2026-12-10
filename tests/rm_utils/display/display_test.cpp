@@ -56,18 +56,18 @@ int main()
             auto_buff::TraditionalDetector detector(tests::traditional_config("red", YAML::Load("debug: true")),
                                                       YAML::LoadFile(camera.string()));
             const auto observation = tests::detect(detector, blank, 0);
-            detector.draw(observation);
+            auto_buff::DetectDebug(true).draw(observation.observation, observation.image);
             auto_buff::RmcsTracker tracker(config_path, camera);
-            const auto tracking = tracker.update(observation, 0, blank);
+            const auto tracking = tracker.update(observation.observation, 0);
             auto_buff::RuneShooter shooter(config_path);
-            require(!shooter.shoot(tracking, blank), "Uninitialized shoot produced an aim");
+            require(!shooter.shoot(tracking, tracking.timestamp), "Uninitialized shoot produced an aim");
             auto_buff::TraditionalDetector off_detector(tests::traditional_config(), YAML::LoadFile(camera.string()));
             const auto off_observation = tests::detect(off_detector, blank, 0);
             auto_buff::RmcsTracker off_tracker(camera, YAML::Node{});
-            const auto off_tracking = off_tracker.update(off_observation, 0, blank);
+            const auto off_tracking = off_tracker.update(off_observation.observation, 0);
             auto_buff::RuneShooter off_shooter(auto_buff::RuneShooter::Config{});
-            require(!off_shooter.shoot(off_tracking) && tracking.status == off_tracking.status &&
-                        observation.boards.size() == off_observation.boards.size(),
+            require(!off_shooter.shoot(off_tracking, off_tracking.timestamp) && tracking.status == off_tracking.status &&
+                        observation.observation.boards.size() == off_observation.observation.boards.size(),
                     "Debug display changed the module computation");
             auto valid_track                 = tracking;
             valid_track.initialized          = true;
@@ -76,15 +76,13 @@ int main()
             valid_track.state.rotation_angle = 3.9;
             valid_track.state.inactive[0]    = true;
             valid_track.gimbal_orientation   = Eigen::Quaterniond::Identity(); // 当前角、目标角与差值的显示分支。
-            shooter.update({valid_track.timestamp});
-            off_shooter.update({valid_track.timestamp});
-            const auto debug_aim = shooter.shoot(valid_track, blank);
-            const auto plain_aim = off_shooter.shoot(valid_track, blank);
+            const auto debug_aim = shooter.shoot(valid_track, valid_track.timestamp);
+            const auto plain_aim = off_shooter.shoot(valid_track, valid_track.timestamp);
             require(debug_aim && plain_aim && debug_aim->aim_yaw == plain_aim->aim_yaw &&
                         debug_aim->aim_pitch == plain_aim->aim_pitch &&
                         debug_aim->should_shoot == plain_aim->should_shoot,
                     "Module debug flag changed the ballistic result");
-            auto_buff::DetectDebug(true).draw(observation, blank);
+            auto_buff::DetectDebug(true).draw(observation.observation, blank);
             auto_buff::TrackDebug(true).draw(valid_track, blank);
             auto_buff::ShootDebug(true).draw(valid_track, debug_aim, blank);
         }
