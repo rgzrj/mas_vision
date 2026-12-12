@@ -10,6 +10,7 @@
 #include "rm_utils/io/runtime_path.hpp"
 #include "mas_log.hpp"
 
+#include <yaml-cpp/yaml.h>
 #include <atomic>
 #include <csignal>
 #include <ctime>

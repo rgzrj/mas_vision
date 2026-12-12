@@ -6,6 +6,7 @@
 #include "rm_utils/io/playback_control.hpp"
 #include "mas_log.hpp"
 #include "rm_utils/display/display.hpp"
+#include <yaml-cpp/yaml.h>
 #include "auto_aim/debug/armor_debug.hpp"
 #include "auto_buff/debug/buff_debug.hpp"
 #include <opencv2/imgproc.hpp>

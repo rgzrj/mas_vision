@@ -8,6 +8,7 @@
 #include "auto_buff/buff_detect/traditional/traditional.hpp"
 #include "auto_buff/debug/buff_debug.hpp"
 #include "tests/common/test.hpp"
+#include <yaml-cpp/yaml.h>
 #include <iostream>
 #include <fstream>
 #include <stdexcept>
