@@ -148,6 +148,11 @@ if(Python3_Interpreter_FOUND)
     endif()
 endif()
 
+add_executable(recorder_config_test rm_utils/io/recorder_config_test.cpp)
+vision_target_options(recorder_config_test)
+target_link_libraries(recorder_config_test PRIVATE rm_io ${VISION_YAML_TARGET})
+add_test(NAME recorder_config_test COMMAND recorder_config_test)
+
 add_executable(frame_metadata_test rm_utils/io/frame_metadata_test.cpp)
 vision_target_options(frame_metadata_test)
 target_link_libraries(frame_metadata_test PRIVATE rm_io)

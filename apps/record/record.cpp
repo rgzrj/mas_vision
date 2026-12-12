@@ -1,10 +1,12 @@
 #include "record.hpp"
 #include "session.hpp"
 #include "rm_utils/io/paired_recorder.hpp"
+#include "rm_utils/config/yaml_field.hpp"
 #include "hardware/camera/camera.hpp"
 #include "hardware/serial/user_serial.hpp"
 #include "mas_log.hpp"
 #include "rm_utils/display/display.hpp"
+#include <yaml-cpp/yaml.h>
 
 #include <atomic>
 #include <thread>
@@ -20,26 +22,23 @@ try
     const auto executor_path = path.parent_path() / "executor.yaml";
     const auto executor = YAML::LoadFile(executor_path.string());
     const bool enable_buff = executor["enable_buff"].as<bool>();
-    const auto pipeline = settings["pipeline"].as<std::string>("buff");
-    if (pipeline != "buff" && pipeline != "armor") throw std::runtime_error("recording.pipeline must be armor or buff");
-    const auto resolve  = [&](const std::string &p)
-    { return std::filesystem::absolute(path.parent_path() / tool::from_utf8(p)); };
-    const auto duration = config["runtime"]["max_runtime_s"].as<double>(0);
-    const int  capacity = settings["queue_size"].as<int>(32);
-    if (!std::isfinite(duration) || duration < 0 || capacity <= 0)
-        throw std::runtime_error("Invalid recording duration/queue size");
-    const auto             storage = settings["storage"].as<std::string>("video");
-    record::PairedRecorder recorder(resolve(settings["output_dir"].as<std::string>("../output/record")),
-                                    settings["fps"].as<double>(80), storage, std::size_t(capacity));
+    const auto pipeline = rm_utils::yaml_field<std::string>(settings, "pipeline", path, "recording").value_or("buff");
+    if (pipeline != "buff" && pipeline != "armor") throw std::runtime_error(path.string() + ": recording.pipeline must be armor or buff");
+    const auto duration = rm_utils::yaml_field<double>(config["runtime"], "max_runtime_s", path, "runtime").value_or(0.0);
+    if (!std::isfinite(duration) || duration < 0)
+        throw std::runtime_error(path.string() + ": runtime.max_runtime_s must be finite and nonnegative");
+    const bool show = rm_utils::yaml_field<bool>(config["display"], "enabled", path, "display").value_or(true);
+    const auto options = record::RecorderConfig::from_yaml(settings, path);
+    record::PairedRecorder recorder(options);
     third_party::MasLog::init(tool::utf8(recorder.directory() / "app.log"));
     save_session_configs(path.parent_path(), recorder.directory(), enable_buff || pipeline == "buff");
     YAML::Node manifest;
     manifest["pipeline"]            = pipeline;
     manifest["input"]["type"]       = "paired";
-    manifest["input"]["path"]       = storage == "video" ? "raw.avi" : "images";
+    manifest["input"]["path"]       = options.storage == record::Storage::Video ? "raw.avi" : "images";
     manifest["input"]["frames_csv"] = "frames.csv";
     manifest["output"]["directory"] =
-        tool::utf8(std::filesystem::relative(resolve("../output/replay"), recorder.directory()));
+        tool::utf8(std::filesystem::relative(path.parent_path() / "../output/replay", recorder.directory()));
     manifest["playback"]["speed"]        = 1.0;
     std::ofstream file(recorder.directory() / "replay.yaml");
     file << manifest;
@@ -49,7 +48,6 @@ try
     hardware::PosePool poses(serial.dataTimeout());
     auto                  camera = hardware::Camera::create(tool::utf8(path.parent_path() / "hikcamera.yaml"));
     if (!camera->open()) MAS_LOG_WARN("Waiting for camera reconnect");
-    const bool show    = config["display"]["enabled"].as<bool>(true);
     auto      &display = rm_utils::Display::get_instance();
     if (show) display.start(rm_utils::DisplayConfig::from_yaml(executor["display"], executor_path, recorder.directory()));
     // 独立采集只启动接收任务，不周期发送视觉控制包，不链接实机线程。

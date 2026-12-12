@@ -1,19 +1,26 @@
 #include "paired_recorder.hpp"
 #include "frame_metadata.hpp"
 #include <yaml-cpp/yaml.h>
-#include <cmath>
 #include <stdexcept>
 #include <algorithm>
 #include <chrono>
 
 namespace record {
 
-PairedRecorder::PairedRecorder(const std::filesystem::path &root, double fps, const std::string &storage,
-                               std::size_t capacity)
-    : output_(root, fps, storage == "video", false, "avi", false), images_(storage == "images"), capacity_(capacity)
+namespace
 {
-    if ((storage != "video" && storage != "images") || !std::isfinite(fps) || fps <= 0 || capacity == 0)
-        throw std::runtime_error("Invalid recording storage, fps or queue_size");
+tool::MediaRecorder make_output(const RecorderConfig &config)
+{
+    // 直接构造的配置也须在 MediaRecorder 创建目录之前通过校验。
+    config.validate();
+    return tool::MediaRecorder(config.output_directory, config.fps, config.storage == Storage::Video, false, "avi", false);
+}
+} // namespace
+
+PairedRecorder::PairedRecorder(const RecorderConfig &config)
+    : output_(make_output(config)), images_(config.storage == Storage::Images),
+      capacity_(static_cast<std::size_t>(config.queue_size))
+{
     if (images_)
         std::filesystem::create_directory(directory() / "images");
     metadata_.open(directory() / "frames.csv");

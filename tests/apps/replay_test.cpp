@@ -53,9 +53,9 @@ std::string contents(const fs::path &path)
     return {std::istreambuf_iterator<char>(stream), {}};
 }
 
-fs::path session(const fs::path &root, const char *storage)
+fs::path session(const fs::path &root, record::Storage storage)
 {
-    record::PairedRecorder recorder(root, 80, storage, 16);
+    record::PairedRecorder recorder({.output_directory = root, .fps = 80, .storage = storage, .queue_size = 16});
     const auto directory         = recorder.directory();
     const std::int64_t offsets[] = {0, 12000000, 43000000, 51000000};
     for (int i = 0; i < 4; ++i)
@@ -80,7 +80,7 @@ fs::path session(const fs::path &root, const char *storage)
                 std::abs(summary["input_fps"].as<double>() - 3e9 / offsets[3]) < 1e-6 &&
                 std::abs(summary["recorded_input_fps"].as<double>() - 3e9 / offsets[3]) < 1e-6,
             "Recording statistics used nominal container fps or lost frame counts");
-    replay::Player player(directory / (std::string(storage) == "video" ? "raw.avi" : "images"),
+    replay::Player player(directory / (storage == record::Storage::Video ? "raw.avi" : "images"),
                           directory / "frames.csv");
     tool::RecordedFrame frame;
     for (int i = 0; i < 4; ++i)
@@ -211,7 +211,8 @@ void check_mode_colors(const fs::path &root)
         for (auto delta : {cv::Point(0, -70), cv::Point(-70, 0), cv::Point(0, 70), cv::Point(70, 0)})
             cv::line(image, center, center + delta, color, 5, cv::LINE_AA);
     }
-    record::PairedRecorder recorder(root / "mode_colors", 50, "images", 16);
+    record::PairedRecorder recorder({.output_directory = root / "mode_colors", .fps = 50,
+                                     .storage = record::Storage::Images, .queue_size = 16});
     const auto recording = recorder.directory();
     const int modes[]    = {4, 2, 3, 5, 4, 2, 5, 2, 0, 2, 1, 2};
     for (int i = 0; i < 12; ++i)
@@ -324,8 +325,8 @@ int main()
         check_pipeline(root);
         check_mode_colors(root);
         check_media();
-        const auto images = session(root / "image_sessions", "images");
-        const auto video  = session(root / "video_sessions", "video");
+        const auto images = session(root / "image_sessions", record::Storage::Images);
+        const auto video  = session(root / "video_sessions", record::Storage::Video);
         // 旧版八列 CSV 仍可读；新版的无姿态帧不会被当作单位姿态。
         const auto legacy = root / "legacy.csv";
         std::ofstream(legacy) << "frame_index,timestamp_ns,t_recv_ns,q_w,q_x,q_y,q_z,mode\n0,1,2,1,0,0,0,2\n";
@@ -340,7 +341,8 @@ int main()
         must_fail([&] { tool::read_metadata(legacy); }, "Repeated exposure timestamp accepted");
 
         {
-            record::PairedRecorder failed(root / "failed_session", 80, "images", 2);
+            record::PairedRecorder failed({.output_directory = root / "failed_session", .fps = 80,
+                                           .storage = record::Storage::Images, .queue_size = 2});
             failed.push(tool::RecordedFrame{}); // 编码失败必须传回入口，不能留下 complete=true。
             must_fail([&] { failed.close(); }, "Background write failure was swallowed");
             require(!YAML::LoadFile((failed.directory() / "recording_summary.yaml").string())["complete"].as<bool>(),
