@@ -40,7 +40,7 @@ int main()
         tests::TemporaryDirectory temporary;
         const auto recording = temporary.path / "debug.rrd";
         auto &display        = rm_utils::Display::get_instance();
-        display.start(false, tool::utf8(recording)); // 测试只落盘，不启动桌面 Viewer。
+        display.start({.backend = rm_utils::DisplayBackend::Rerun, .spawn = false, .recording = recording});
         require(display.image_due(0, std::nullopt) && !display.image_due(.001, 0.) && display.image_due(.02, 0.) &&
                     display.image_due(0, 1.),
                 "Rerun image sampling or rewind handling changed");

@@ -46,7 +46,7 @@ int main(int argc, char *argv[])
         std::cout << "Output: " << tool::utf8(output) << '\n';
         auto camera = hardware::Camera::create(camera_path);
         if (!camera->open()) throw std::runtime_error("Cannot open camera");
-        if (show) rm_utils::Display::get_instance().start(config["display"], path);
+        if (show) rm_utils::Display::get_instance().start(rm_utils::DisplayConfig::from_yaml(config["display"], path));
         interrupted = 0;
         std::signal(SIGINT, stop_signal);
         const auto   start       = std::chrono::steady_clock::now();

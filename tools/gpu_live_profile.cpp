@@ -207,7 +207,7 @@ int run(int argc, char **argv)
     }
     else
     {
-        display.start(executor_path, output);
+        display.start_when_ready(executor_path, output);
         display.select_layout("buff");
     }
 

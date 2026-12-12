@@ -12,8 +12,7 @@ namespace rm_utils
 class RerunDisplay
 {
   public:
-    RerunDisplay(bool spawn, const std::string &file, const std::string &address, const std::string &image_encoding,
-                 const std::string &hud_encoding);
+    explicit RerunDisplay(const DisplayConfig &config);
     ~RerunDisplay();
 
     /**

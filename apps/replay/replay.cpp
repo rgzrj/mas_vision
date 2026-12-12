@@ -190,7 +190,7 @@ try
                 display_path = algorithm_path;
             }
         }
-        display.start(display_settings, display_path, output);
+        display.start(rm_utils::DisplayConfig::from_yaml(display_settings, display_path, output));
         if (armor)
             auto_aim::ArmorDebug::configure_layout(armor_views, false);
         else

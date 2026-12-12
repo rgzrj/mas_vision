@@ -54,7 +54,7 @@ int calibrate_camera_main()
     if (!camera->open()) throw std::runtime_error("Cannot open camera for calibration");
 
     auto &display = rm_utils::Display::get_instance();
-    display.start("sdl", CONFIG_PATH);
+    display.start({.backend = rm_utils::DisplayBackend::Sdl});
 
     CalibrationState calib_state;
     const auto       on_key = [&](int key)

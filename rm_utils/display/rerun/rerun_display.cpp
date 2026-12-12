@@ -36,15 +36,11 @@ struct RerunDisplay::Impl
                  const std::vector<DisplayText> &texts);
 };
 
-RerunDisplay::RerunDisplay(bool spawn, const std::string &file, const std::string &address,
-                           const std::string &image_encoding, const std::string &hud_encoding)
-    : impl_(std::make_unique<Impl>())
+RerunDisplay::RerunDisplay(const DisplayConfig &config) : impl_(std::make_unique<Impl>())
 {
-    if (image_encoding != "jpeg" && image_encoding != "bgr")
-        throw std::runtime_error("display.image_encoding must be jpeg or bgr");
-    if (hud_encoding != "png" && hud_encoding != "bgra")
-        throw std::runtime_error("display.hud_encoding must be png or bgra");
-
+    const auto file     = config.recording.string();
+    const auto &address = config.address;
+    const bool spawn    = config.spawn;
     auto recording = std::make_unique<rerun::RecordingStream>("mas_vision");
     if (spawn && address.empty())
     {
@@ -83,8 +79,8 @@ RerunDisplay::RerunDisplay(bool spawn, const std::string &file, const std::strin
 
     recording->log_static("world", rerun::ViewCoordinates::FLU);
     impl_->recording = std::move(recording);
-    impl_->raw_image = image_encoding == "bgr";
-    impl_->raw_hud   = hud_encoding == "bgra";
+    impl_->raw_image = config.image_encoding == DisplayConfig::ImageEncoding::Bgr;
+    impl_->raw_hud   = config.hud_encoding == DisplayConfig::HudEncoding::Bgra;
 }
 
 RerunDisplay::~RerunDisplay() = default;

@@ -18,7 +18,17 @@ int main()
             std::ofstream(config) << "display: {backend: sdl, recording: unwanted/debug.rrd, "
                                      "spawn: unused, address: unused, image_encoding: unused, hud_encoding: unused}\n";
             auto &display = rm_utils::Display::get_instance();
-            display.start(config, temporary.path / "output");
+            display.start_when_ready(config, temporary.path / "output");
+            bool rejected = false;
+            try
+            {
+                display.start({});
+            }
+            catch (const std::runtime_error &)
+            {
+                rejected = true;
+            }
+            require(rejected, "Immediate startup replaced a pending display session");
             display.select_layout("disabled");
             display.register_layout("disabled", {});
             display.poll();
@@ -26,7 +36,7 @@ int main()
                     "Disabled debug initialized a renderer or recording session");
             display.shutdown();
 
-            display.start(config);
+            display.start_when_ready(config);
             display.select_layout("armor");
             display.poll(); // 模块还未完成构造，等待注册即可。
             require(SDL_WasInit(SDL_INIT_VIDEO) == 0, "Session started before its module registered views");
@@ -53,7 +63,7 @@ int main()
 
             // 切换后端重新开始独立会话；Rerun不初始化SDL，图像采样不截断曲线。
             const auto recording = temporary.path / "rerun.rrd";
-            display.start(false, recording.string(), {}, "rerun");
+            display.start({.backend = rm_utils::DisplayBackend::Rerun, .spawn = false, .recording = recording});
             require(display.values_enabled() && SDL_WasInit(SDL_INIT_VIDEO) == 0,
                     "Rerun initialized SDL or disabled numeric recording");
             {

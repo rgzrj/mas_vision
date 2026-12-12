@@ -51,7 +51,7 @@ try
     if (!camera->open()) MAS_LOG_WARN("Waiting for camera reconnect");
     const bool show    = config["display"]["enabled"].as<bool>(true);
     auto      &display = rm_utils::Display::get_instance();
-    if (show) display.start(executor["display"], executor_path, recorder.directory());
+    if (show) display.start(rm_utils::DisplayConfig::from_yaml(executor["display"], executor_path, recorder.directory()));
     // 独立采集只启动接收任务，不周期发送视觉控制包，不链接实机线程。
     std::jthread receiver(
         [&]

@@ -76,7 +76,7 @@ int main(int argc, char **argv)
         const auto executor_path    = config_dir / "executor.yaml";
 
         auto &display = rm_utils::Display::get_instance();
-        display.start(executor_path, output);
+        display.start_when_ready(executor_path, output);
 
         {
             auto camera = hardware::Camera::create(config_dir / "hikcamera.yaml");

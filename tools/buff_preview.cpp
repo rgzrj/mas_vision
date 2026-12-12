@@ -37,7 +37,7 @@ int main(int argc, char *argv[])
         {
             const auto executor_path = config_path.parent_path() / "executor.yaml";
             const auto executor = YAML::LoadFile(executor_path.string());
-            display.start(executor["display"], executor_path);
+            display.start(rm_utils::DisplayConfig::from_yaml(executor["display"], executor_path));
         }
         auto debug_config                           = YAML::Clone(config);
         debug_config["auto_buff"]["track"]["debug"] = false;

@@ -14,7 +14,7 @@ TEST_MAIN
     }
     return tests::run("rerun_scalar_test", [&]
     {
-        rm_utils::RerunDisplay display(false, argv[1], "", "jpeg", "png");
+        rm_utils::RerunDisplay display({.backend = rm_utils::DisplayBackend::Rerun, .spawn = false, .recording = argv[1]});
         display.set_time(0);
         display.scalar("test/value", 1.25);
         display.scalar("test/value/child", 10);

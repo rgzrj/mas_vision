@@ -1,5 +1,7 @@
 #pragma once
 
+#include "display_config.hpp"
+
 #include <opencv2/core.hpp>
 #include <chrono>
 #include <cstdint>
@@ -17,10 +19,6 @@
 namespace tool
 {
 struct PlaybackControl;
-}
-namespace YAML
-{
-class Node;
 }
 
 namespace rm_utils
@@ -123,21 +121,11 @@ class Display
     Display &operator=(const Display &) = delete;
     ~Display();
 
-    // 会话：后端互斥，只有 Rerun 使用录制、连接及编码参数。
-    void start(bool spawn = true, const std::string &file = {}, const std::string &address = {},
-               const std::string &backend = "rerun", const std::string &image_encoding = "jpeg",
-               const std::string &hud_encoding = "png");
+    // 主线程立即创建会话。会话已存在或正在等待布局时抛出异常。
+    void start(const DisplayConfig &config);
 
-    /**
-     * @brief 实机只保存配置；选中非空布局后，poll 在主线程创建后端。
-     */
-    void start(const std::filesystem::path &config_path, const std::filesystem::path &output = {});
-
-    /**
-     * @brief 回放/采集立即创建会话；配置中的资源路径相对于 config_path。
-     */
-    void start(const YAML::Node &settings, const std::filesystem::path &config_path,
-               const std::filesystem::path &output = {});
+    // 保存配置快照，在主线程首次轮询到非空布局时再解析并创建后端。
+    void start_when_ready(const std::filesystem::path &config_path, const std::filesystem::path &output = {});
 
     /**
      * @brief 停止提交者后调用，刷新并关闭当前后端。
@@ -167,15 +155,15 @@ class Display
     /**
      * @brief 提交前查询是否需要复制图像，不推进显示时钟。
      */
-    bool image_due(double seconds, std::optional<double> last_image_time) const;
+    [[nodiscard]] bool image_due(double seconds, std::optional<double> last_image_time) const;
     /**
      * @brief set_time 后查询本帧是否需要整理图像和图元。
      */
-    bool image_due() const;
+    [[nodiscard]] bool image_due() const;
     /**
      * @brief 只有 Rerun 接收数值，SDL 可跳过曲线整理。
      */
-    bool values_enabled() const;
+    [[nodiscard]] bool values_enabled() const;
     /**
      * @brief 提交图像和图元；调用方不得覆盖仍由后端持有的图像存储。
      * @note SDL 按 width 等比显示，height 仅保留兼容；Rerun 使用原图。

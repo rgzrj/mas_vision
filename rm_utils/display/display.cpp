@@ -37,9 +37,12 @@ struct Display::Impl
     bool playback_paused = false;
 
     // 启动配置和后端生命周期只由主线程管理。
-    YAML::Node deferred_settings;
-    std::filesystem::path config_path, output;
-    bool deferred_start = false;
+    struct DeferredStart
+    {
+        YAML::Node settings;
+        std::filesystem::path path, output;
+    };
+    std::optional<DeferredStart> deferred_start;
 
     // 算法线程可注册布局，读写均需持 mutex。
     std::unordered_map<std::string, Layout> layouts;
@@ -71,22 +74,28 @@ Display &Display::get_instance()
     return display;
 }
 
-void Display::start(bool spawn, const std::string &file, const std::string &address, const std::string &backend,
-                    const std::string &image_encoding, const std::string &hud_encoding)
+void Display::start(const DisplayConfig &config)
 {
-    if (backend != "rerun" && backend != "sdl")
-        throw std::runtime_error("display.backend must be rerun or sdl");
     {
         std::lock_guard lock(impl_->mutex);
-        if (impl_->sdl || impl_->rerun)
+        if (impl_->sdl || impl_->rerun || impl_->deferred_start)
             throw std::runtime_error("Display session already started");
     }
 
-    // 创建后端时不持提交锁；成功后再发布，失败不留下半开会话。
-    auto sdl = backend == "sdl" ? std::make_unique<SdlDisplay>() : nullptr;
+    // 文件系统、窗口及 Viewer 初始化均在锁外完成，失败时不发布半开会话。
+    std::unique_ptr<SdlDisplay> sdl;
     std::unique_ptr<RerunDisplay> rerun;
-    if (!sdl)
-        rerun = std::make_unique<RerunDisplay>(spawn, file, address, image_encoding, hud_encoding);
+    if (config.backend == DisplayBackend::Sdl)
+        sdl = std::make_unique<SdlDisplay>();
+    else
+    {
+        if (config.recording.has_parent_path())
+            std::filesystem::create_directories(config.recording.parent_path());
+        rerun = std::make_unique<RerunDisplay>(config);
+        if (!config.recording.empty())
+            MAS_LOG_INFO("Debug recording: {}", config.recording.string());
+    }
+    MAS_LOG_INFO("Debug display: {}", sdl ? "sdl" : "rerun");
 
     std::lock_guard lock(impl_->mutex);
     impl_->sdl        = std::move(sdl);
@@ -97,54 +106,16 @@ void Display::start(bool spawn, const std::string &file, const std::string &addr
     impl_->playback_paused = false;
 }
 
-void Display::start(const std::filesystem::path &config_path, const std::filesystem::path &output)
+void Display::start_when_ready(const std::filesystem::path &config_path, const std::filesystem::path &output)
 {
-    const auto settings = YAML::LoadFile(config_path.string())["display"];
+    const auto root = YAML::LoadFile(config_path.string());
+    Impl::DeferredStart request{root["display"], config_path, output};
     std::lock_guard lock(impl_->mutex);
     if (impl_->sdl || impl_->rerun || impl_->deferred_start)
         throw std::runtime_error("Display session already started");
 
-    // 等当前领域注册非空布局后，再由主线程创建后端。
-    impl_->deferred_settings = settings;
-    impl_->config_path       = config_path;
-    impl_->output            = output;
-    impl_->deferred_start    = true;
-    impl_->layout_changed    = true;
-}
-
-void Display::start(const YAML::Node &settings, const std::filesystem::path &config_path,
-                    const std::filesystem::path &output)
-{
-    if (settings && !settings.IsMap())
-        throw std::runtime_error("display must be a map in " + config_path.string());
-    const auto backend = settings["backend"].as<std::string>("sdl");
-    std::filesystem::path file;
-
-    // 只有 Rerun 使用录制路径。
-    if (backend == "rerun")
-    {
-        const auto value = settings["recording"].as<std::string>("");
-        if (!value.empty())
-            file = config_path.parent_path() / value;
-        else if (!output.empty())
-            file = output / "debug.rrd";
-
-        if (!file.empty())
-        {
-            file = std::filesystem::absolute(file).lexically_normal();
-            std::filesystem::create_directories(file.parent_path());
-        }
-    }
-
-    if (backend == "sdl")
-        start(false, {}, {}, backend);
-    else
-        start(settings["spawn"].as<bool>(true), file.string(), settings["address"].as<std::string>(""), backend,
-              settings["image_encoding"].as<std::string>("jpeg"), settings["hud_encoding"].as<std::string>("png"));
-
-    MAS_LOG_INFO("Debug display: {}", backend);
-    if (!file.empty())
-        MAS_LOG_INFO("Debug recording: {}", file.string());
+    impl_->deferred_start.emplace(std::move(request));
+    impl_->layout_changed = true;
 }
 
 void Display::shutdown() noexcept
@@ -155,7 +126,7 @@ void Display::shutdown() noexcept
     impl_->draw       = false;
     impl_->frame_time = NAN;
     impl_->last_image_time.reset();
-    impl_->deferred_start = false;
+    impl_->deferred_start.reset();
     impl_->layouts.clear();
     impl_->selected_layout.clear();
     impl_->layout_changed = false;
@@ -176,7 +147,7 @@ void Display::shutdown() noexcept
 void Display::update_layout()
 {
     Impl::Layout selected;
-    bool launch = false;
+    std::optional<Impl::DeferredStart> launch;
 
     {
         std::lock_guard lock(impl_->mutex);
@@ -185,16 +156,15 @@ void Display::update_layout()
             return;
 
         selected = found->second;
-        launch   = impl_->deferred_start && !selected.views.empty();
-        if (launch)
-            impl_->deferred_start = false;
+        if (!selected.views.empty())
+            launch = std::exchange(impl_->deferred_start, std::nullopt);
 
         impl_->layout_changed = false;
     }
 
     // 启动配置由主线程独占，布局接口自行加锁。
     if (launch)
-        start(impl_->deferred_settings, impl_->config_path, impl_->output);
+        start(DisplayConfig::from_yaml(launch->settings, launch->path, launch->output));
 
     if (impl_->sdl || impl_->rerun)
         layout(selected.views, selected.blueprint);

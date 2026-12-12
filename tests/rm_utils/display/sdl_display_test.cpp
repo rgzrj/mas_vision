@@ -54,7 +54,7 @@ int main(int argc, char **argv)
         std::filesystem::create_directories(output);
         auto &display = rm_utils::Display::get_instance();
         const auto file = output / "sdl_must_not_record.rrd";
-        display.start(false, tool::utf8(file), "unused-rerun-address", "sdl", "unused", "unused");
+        display.start({.backend = rm_utils::DisplayBackend::Sdl, .recording = file, .address = "unused"});
         require(!display.values_enabled() && !display.image_due() && !std::filesystem::exists(file),
                 "SDL initialized Rerun, recorded a file or drew before set_time");
         require(display.image_due(0, std::nullopt) && !display.image_due(.001, 0.) &&
@@ -232,7 +232,7 @@ int main(int argc, char **argv)
         const std::array<const char *, 3> names{"detect", "track", "shoot"};
         for (unsigned mask = 0; mask < 8; ++mask)
         {
-            display.start(false, {}, {}, "sdl");
+            display.start({.backend = rm_utils::DisplayBackend::Sdl});
             std::vector<rm_utils::DisplayView> views;
             for (unsigned i = 0; i < names.size(); ++i)
                 if (mask & (1u << i)) views.push_back({names[i]});
@@ -249,7 +249,7 @@ int main(int argc, char **argv)
             require(visible_windows() == 0, "Module mask test leaked a window");
         }
         // 通用布局不预设打符名称；其他应用也能复用，未列出的窗口不得出现。
-        display.start(false, {}, {}, "sdl");
+        display.start({.backend = rm_utils::DisplayBackend::Sdl});
         display.layout({{"calibration"}});
         {
             const auto display_frame = display.begin_frame(0);
@@ -261,7 +261,7 @@ int main(int argc, char **argv)
                 "Display layout still depends on rune module names");
         display.shutdown();
         // 独立相机预览未设置固定布局，仍按自己的名称创建一个窗口。
-        display.start(false, {}, {}, "sdl");
+        display.start({.backend = rm_utils::DisplayBackend::Sdl});
         cv::Mat full_size(480, 640, CV_8UC3, cv::Scalar(10, 20, 30));
         {
             const auto display_frame = display.begin_frame(0);

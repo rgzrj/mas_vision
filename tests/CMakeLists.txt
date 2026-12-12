@@ -102,6 +102,11 @@ target_link_libraries(buff_debug_test PRIVATE auto_buff rm_io ${VISION_YAML_TARG
 add_test(NAME buff_debug_test COMMAND buff_debug_test)
 
 # rm_utils 模块回归。
+add_executable(display_config_test rm_utils/display/display_config_test.cpp)
+vision_target_options(display_config_test)
+target_link_libraries(display_config_test PRIVATE rm_display ${VISION_YAML_TARGET})
+add_test(NAME display_config_test COMMAND display_config_test)
+
 add_executable(display_test rm_utils/display/display_test.cpp)
 vision_target_options(display_test)
 target_link_libraries(display_test PRIVATE auto_buff rm_io ${VISION_YAML_TARGET})
