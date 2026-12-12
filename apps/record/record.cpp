@@ -50,7 +50,7 @@ try
     auto                  camera = hardware::Camera::create(tool::utf8(path.parent_path() / "hikcamera.yaml"));
     if (!camera->open()) MAS_LOG_WARN("Waiting for camera reconnect");
     const bool show    = config["display"]["enabled"].as<bool>(true);
-    auto      &display = rm_utils::Display::getInstance();
+    auto      &display = rm_utils::Display::get_instance();
     if (show) display.start(executor["display"], executor_path, recorder.directory());
     // 独立采集只启动接收任务，不周期发送视觉控制包，不链接实机线程。
     std::jthread receiver(
@@ -78,7 +78,7 @@ try
             std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() >= duration)
             break;
         auto captured = camera->read(std::chrono::milliseconds(100));
-        if (show) rm_utils::Display::getInstance().poll();
+        if (show) rm_utils::Display::get_instance().poll();
         if (captured.frame.empty()) continue;
         tool::RecordedFrame frame;
         frame.image = captured.frame;
@@ -91,7 +91,7 @@ try
         recorder.push(frame);
         if (show)
         {
-            auto &display = rm_utils::Display::getInstance();
+            auto &display = rm_utils::Display::get_instance();
             {
                 const auto display_frame = display.begin_frame(frame.timestamp_ns * 1e-9);
                 display.display_add("record", captured.frame);
@@ -110,7 +110,7 @@ try
 }
 catch (...)
 {
-    rm_utils::Display::getInstance().shutdown();
+    rm_utils::Display::get_instance().shutdown();
     throw;
 }
 } // namespace app

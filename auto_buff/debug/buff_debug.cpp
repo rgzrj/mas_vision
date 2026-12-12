@@ -31,7 +31,7 @@ void BuffDebug::configure_layout(unsigned mask, bool realtime)
     if (mask & 4)
         views.push_back({"shoot", 288});
 
-    auto &display = rm_utils::Display::getInstance();
+    auto &display = rm_utils::Display::get_instance();
     if (realtime)
         display.register_layout("buff", views, kBuffBlueprints[mask]);
     else
@@ -56,7 +56,7 @@ BuffDebug::~BuffDebug() = default;
 
 rm_utils::Display::Frame BuffDebug::begin_frame(std::chrono::steady_clock::time_point timestamp) const
 {
-    return views_ ? rm_utils::Display::getInstance().begin_frame(timestamp) : rm_utils::Display::Frame{};
+    return views_ ? rm_utils::Display::get_instance().begin_frame(timestamp) : rm_utils::Display::Frame{};
 }
 
 void BuffDebug::draw(std::chrono::steady_clock::time_point timestamp, const cv::Mat &image,
@@ -108,7 +108,7 @@ void BuffDebugBase::show(const cv::Mat &image, std::vector<rm_utils::DisplayText
                          const std::vector<rm_utils::DisplayLine> &lines) const
 {
     // 各模块只把状态文字标为 image_overlay，点旁标签不能扩大左上角背景范围。
-    rm_utils::Display::getInstance().display_add(window_name_, image, texts, points, lines);
+    rm_utils::Display::get_instance().display_add(window_name_, image, texts, points, lines);
 }
 
 void BuffDebug::unavailable(const cv::Mat &image, unsigned views, const std::string &status, bool include_detect)
@@ -123,7 +123,7 @@ void BuffDebug::unavailable(const cv::Mat &image, unsigned views, const std::str
     if (image.empty())
         return;
 
-    auto &display = rm_utils::Display::getInstance();
+    auto &display = rm_utils::Display::get_instance();
     const std::array<const char *, 3> names{"detect", "track", "shoot"};
 
     // 缺姿态时保留本帧检测图；模式停用时可连检测窗口一起清理。

@@ -6,7 +6,7 @@ target_compile_definitions(buff_utils PUBLIC
     $<$<CONFIG:Debug>:SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_DEBUG>
     $<$<NOT:$<CONFIG:Debug>>:SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_INFO>)
 
-target_link_libraries(buff_utils PUBLIC buff_options spdlog::spdlog Threads::Threads)
+target_link_libraries(buff_utils PUBLIC vision_options spdlog::spdlog Threads::Threads)
 target_include_directories(buff_utils PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/mas_log"
     "${CMAKE_CURRENT_SOURCE_DIR}/thread_pool"

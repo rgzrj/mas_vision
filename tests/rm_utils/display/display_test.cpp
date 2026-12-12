@@ -39,7 +39,7 @@ int main()
                 "Sine formula no longer matches RMCS state fields");
         tests::TemporaryDirectory temporary;
         const auto recording = temporary.path / "debug.rrd";
-        auto &display        = rm_utils::Display::getInstance();
+        auto &display        = rm_utils::Display::get_instance();
         display.start(false, tool::utf8(recording)); // 测试只落盘，不启动桌面 Viewer。
         require(display.image_due(0, std::nullopt) && !display.image_due(.001, 0.) && display.image_due(.02, 0.) &&
                     display.image_due(0, 1.),

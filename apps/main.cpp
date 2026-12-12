@@ -75,7 +75,7 @@ int main(int argc, char **argv)
         const auto buff_config_path = config_dir / "auto_buff.yaml";
         const auto executor_path    = config_dir / "executor.yaml";
 
-        auto &display = rm_utils::Display::getInstance();
+        auto &display = rm_utils::Display::get_instance();
         display.start(executor_path, output);
 
         {
@@ -137,7 +137,7 @@ int main(int argc, char **argv)
     catch (const std::exception &e)
     {
         g_shutdown = true;
-        rm_utils::Display::getInstance().shutdown();
+        rm_utils::Display::get_instance().shutdown();
         MAS_LOG_ERROR("Vision stopped: {}", e.what());
         return 1;
     }

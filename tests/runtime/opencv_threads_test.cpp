@@ -13,7 +13,7 @@ int main()
         []
         {
             using tests::require;
-            const std::filesystem::path root(BUFF_PROJECT_DIR);
+            const std::filesystem::path root(VISION_SOURCE_DIR);
             tests::TemporaryDirectory   temporary;
             const auto                  aim_path  = temporary.path / "auto_aim.yaml";
             const auto                  buff_path = temporary.path / "auto_buff.yaml";

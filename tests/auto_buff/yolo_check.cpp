@@ -132,7 +132,7 @@ void check_pose_decode()
 void check_yolo(bool run_model)
 {
     check_pose_decode();
-    const auto root = tool::from_utf8(BUFF_PROJECT_DIR);
+    const auto root = tool::from_utf8(VISION_SOURCE_DIR);
     // Fixed physical pixels with deliberately jittering YOLO boxes. The four
     // measured arms have unequal angular spacing and a foreshortened ellipse.
     cv::Mat pattern(280, 320, CV_8UC3, cv::Scalar(0));

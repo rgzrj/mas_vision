@@ -118,7 +118,7 @@ class Display
         int uncaught_ = 0;
     };
 
-    static Display &getInstance();
+    static Display &get_instance();
     Display(const Display &)            = delete;
     Display &operator=(const Display &) = delete;
     ~Display();

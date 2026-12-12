@@ -52,7 +52,7 @@ int main(int argc, char **argv)
         tests::TemporaryDirectory temporary;
         const auto output = argc > 1 ? tests::argument_path(argv[1]) : temporary.path;
         std::filesystem::create_directories(output);
-        auto &display = rm_utils::Display::getInstance();
+        auto &display = rm_utils::Display::get_instance();
         const auto file = output / "sdl_must_not_record.rrd";
         display.start(false, tool::utf8(file), "unused-rerun-address", "sdl", "unused", "unused");
         require(!display.values_enabled() && !display.image_due() && !std::filesystem::exists(file),
@@ -279,7 +279,7 @@ int main(int argc, char **argv)
     }
     catch (const std::exception &error)
     {
-        rm_utils::Display::getInstance().shutdown();
+        rm_utils::Display::get_instance().shutdown();
         std::cerr << error.what() << '\n';
         return 1;
     }

@@ -138,7 +138,7 @@ void check_traditional() {
     }
     require(rejected, "Mismatched calibration resolution was accepted");
 
-    auto photo = tool::read_image(tool::from_utf8(BUFF_PROJECT_DIR) / "tests/data/img/input.png");
+    auto photo = tool::read_image(tool::from_utf8(VISION_SOURCE_DIR) / "tests/data/img/input.png");
     write_camera(camera, photo.size());
     const auto calibration = YAML::LoadFile(camera.string());
     const auto intrinsic = calibration["camera_matrix"].as<std::array<double, 9>>();

@@ -56,7 +56,7 @@ void vision_worker_func(const hardware::PosePool &poses, VisionCommand &commands
     if (enable_buff)
         buff_pipeline = std::make_unique<BuffPipeline>(buff_path, commands, poses);
     else
-        rm_utils::Display::getInstance().register_layout("buff", {});
+        rm_utils::Display::get_instance().register_layout("buff", {});
 
     std::optional<std::uint64_t> epoch; // 已完成管线重置的模式版本；空值保证首轮也初始化。
     const auto started = Clock::now();  // 视觉循环运行时限的起点，不是图像曝光时间。
@@ -85,7 +85,7 @@ void vision_worker_func(const hardware::PosePool &poses, VisionCommand &commands
                 armor_pipeline.mode_unavailable(Clock::now());
             }
             // 切换模式时更新显示布局；自瞄与打符的 HUD 视图不同。
-            rm_utils::Display::getInstance().select_layout(armor ? "armor" : "buff");
+            rm_utils::Display::get_instance().select_layout(armor ? "armor" : "buff");
             epoch = state.epoch;
         }
 

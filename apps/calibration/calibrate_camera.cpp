@@ -53,7 +53,7 @@ int calibrate_camera_main()
     auto camera = hardware::Camera::create(CONFIG_PATH);
     if (!camera->open()) throw std::runtime_error("Cannot open camera for calibration");
 
-    auto &display = rm_utils::Display::getInstance();
+    auto &display = rm_utils::Display::get_instance();
     display.start("sdl", CONFIG_PATH);
 
     CalibrationState calib_state;

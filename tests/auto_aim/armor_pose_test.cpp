@@ -11,7 +11,7 @@ int main()
     return tests::run("armor_pose_test", []
     {
         using tests::require;
-        const std::filesystem::path root(BUFF_PROJECT_DIR);
+        const std::filesystem::path root(VISION_SOURCE_DIR);
         tests::TemporaryDirectory temporary;
         const auto path = temporary.path / "hikcamera.yaml";
         const auto config = YAML::LoadFile((root / "config/hikcamera.yaml").string());

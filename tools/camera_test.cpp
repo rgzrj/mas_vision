@@ -46,7 +46,7 @@ int main(int argc, char *argv[])
         std::cout << "Output: " << tool::utf8(output) << '\n';
         auto camera = hardware::Camera::create(camera_path);
         if (!camera->open()) throw std::runtime_error("Cannot open camera");
-        if (show) rm_utils::Display::getInstance().start(config["display"], path);
+        if (show) rm_utils::Display::get_instance().start(config["display"], path);
         interrupted = 0;
         std::signal(SIGINT, stop_signal);
         const auto   start       = std::chrono::steady_clock::now();
@@ -57,7 +57,7 @@ int main(int argc, char *argv[])
             (seconds == 0 || std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < seconds))
         {
             const auto frame = camera->read(std::chrono::milliseconds(100));
-            if (show) rm_utils::Display::getInstance().poll();
+            if (show) rm_utils::Display::get_instance().poll();
             if (frame.frame.empty())
             {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -74,7 +74,7 @@ int main(int argc, char *argv[])
                     << std::chrono::duration<double, std::milli>(frame.t_recv - frame.timestamp).count() << '\n';
             if (show)
             {
-                auto &display = rm_utils::Display::getInstance();
+                auto &display = rm_utils::Display::get_instance();
                 {
                     const auto display_frame = display.begin_frame(frame.timestamp);
                     display.display_add("camera", frame.frame, {}, {}, {}, 1280,
@@ -84,7 +84,7 @@ int main(int argc, char *argv[])
             }
         }
         camera->close();
-        rm_utils::Display::getInstance().shutdown();
+        rm_utils::Display::get_instance().shutdown();
         if (frames == 0) throw std::runtime_error("Camera produced no frames");
         const double span = std::chrono::duration<double>(last_stamp - first_stamp).count();
         std::cout << "frames=" << frames << " exposure_fps=" << (frames > 1 && span > 0 ? (frames - 1) / span : 0)

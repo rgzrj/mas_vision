@@ -17,7 +17,7 @@ int main()
             const auto config = temporary.path / "display.yaml";
             std::ofstream(config) << "display: {backend: sdl, recording: unwanted/debug.rrd, "
                                      "spawn: unused, address: unused, image_encoding: unused, hud_encoding: unused}\n";
-            auto &display = rm_utils::Display::getInstance();
+            auto &display = rm_utils::Display::get_instance();
             display.start(config, temporary.path / "output");
             display.select_layout("disabled");
             display.register_layout("disabled", {});

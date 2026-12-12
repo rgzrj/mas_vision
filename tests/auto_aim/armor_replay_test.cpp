@@ -18,7 +18,7 @@ int main()
         []
         {
             namespace fs        = std::filesystem;
-            const fs::path root = tool::from_utf8(BUFF_PROJECT_DIR);
+            const fs::path root = tool::from_utf8(VISION_SOURCE_DIR);
             tests::TemporaryDirectory temporary;
             const auto input = temporary.path / "images";
             fs::create_directory(input);

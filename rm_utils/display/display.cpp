@@ -65,7 +65,7 @@ Display::~Display()
     shutdown();
 }
 
-Display &Display::getInstance()
+Display &Display::get_instance()
 {
     static Display display;
     return display;

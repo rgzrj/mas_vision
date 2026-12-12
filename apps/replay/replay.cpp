@@ -156,7 +156,7 @@ try
     if (!std::isfinite(speed) || speed < 0)
         throw std::runtime_error("Playback speed must be finite and nonnegative");
     const bool show       = legacy ? settings["display"].as<bool>(true) : config["playback"]["display"].as<bool>(true);
-    auto &display = rm_utils::Display::getInstance();
+    auto &display = rm_utils::Display::get_instance();
     if (!show && armor)
     {
         armor->debug.disable();
@@ -329,7 +329,7 @@ try
 }
 catch (...)
 {
-    rm_utils::Display::getInstance().shutdown();
+    rm_utils::Display::get_instance().shutdown();
     throw;
 }
 } // namespace app

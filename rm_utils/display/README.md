@@ -7,7 +7,7 @@
 | `display.hpp/.cpp` | 公共图元、会话、布局切换、图像采样和后端分派 |
 | `sdl/sdl_display.hpp/.cpp` | 最新帧任务、独立窗口、事件、纹理和文字缓存 |
 | `rerun/rerun_display.hpp/.cpp` | Viewer、底图、图元、HUD、曲线和 RRD |
-| `CMakeLists.txt` | 登记 `buff_display` 及其直接依赖 |
+| `CMakeLists.txt` | 登记 `rm_display` 及其直接依赖 |
 
 ## 启动与关闭
 
@@ -57,6 +57,6 @@ SDL 提交只保留只读 `cv::Mat` 引用和按值图元，不缩放、不叠�
 
 ## 构建与验证
 
-`buff_display` 显式依赖 OpenCV、日志、yaml-cpp、SDL2 和 Rerun SDK，不依赖 `buff_io`。SDK 位于 `third_party/rerun/sdk`；SDL2 使用 Linux 系统 `libsdl2-dev`。运行时选择 SDL 仍会链接 Rerun/Arrow，未做编译期裁剪。
+`rm_display` 显式依赖 OpenCV、日志、yaml-cpp、SDL2 和 Rerun SDK，不依赖 `rm_io`。SDK 位于 `third_party/rerun/sdk`；SDL2 使用 Linux 系统 `libsdl2-dev`。运行时选择 SDL 仍会链接 Rerun/Arrow，未做编译期裁剪。
 
 现有显示测试覆盖独立窗口、资源生命周期、采样、暂停单步、按键及曲线清理。`tools/sdl_upload_profile.cpp` 独立比较 BGR24/共享 BGRA32 的转换、上传和绘制成本，不给实机增加统计开关。Windows 软件渲染结果不能代替目标 Linux/OpenGL 和 NoMachine 环境实测。

@@ -9,7 +9,7 @@ void DetectDebug::draw(const cv::Mat &bgr_img, const std::vector<Armor> &armors,
         return;
 
     const double fps = update_fps();
-    auto &display    = rm_utils::Display::getInstance();
+    auto &display    = rm_utils::Display::get_instance();
     if (display.values_enabled())
     {
         display.scalar("armor/detect/count/armors", armors.size());
@@ -124,7 +124,7 @@ void DetectDebug::draw(const cv::Mat &bgr_img, const std::vector<Armor> &armors,
 
 void DetectDebug::clear()
 {
-    auto &display = rm_utils::Display::getInstance();
+    auto &display = rm_utils::Display::get_instance();
     if (!display.values_enabled())
         return;
     display.scalar("armor/detect/count/armors", 0);

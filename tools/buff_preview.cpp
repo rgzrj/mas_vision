@@ -32,7 +32,7 @@ int main(int argc, char *argv[])
             throw std::runtime_error("Cannot create detector");
         tool::MediaReader reader(resolve(config["input"]["path"].as<std::string>()),
                                  config["input"]["type"].as<std::string>("video"));
-        auto &display = rm_utils::Display::getInstance();
+        auto &display = rm_utils::Display::get_instance();
         if (detect["common"]["debug"].as<bool>(false))
         {
             const auto executor_path = config_path.parent_path() / "executor.yaml";

@@ -18,8 +18,8 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(VISION_WARNINGS_AS_ERRORS "Treat warnings in project sources as errors" OFF)
 
-add_library(buff_options INTERFACE)
-target_include_directories(buff_options INTERFACE "${VISION_SOURCE_DIR}")
+add_library(vision_options INTERFACE)
+target_include_directories(vision_options INTERFACE "${VISION_SOURCE_DIR}")
 
 # 仅用于自有目标；第三方库沿用自身的语言标准和警告设置。
 function(vision_target_options target)

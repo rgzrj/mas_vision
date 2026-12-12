@@ -40,7 +40,7 @@ void ArmorDebug::configure_layout(unsigned mask, bool realtime)
     if (mask & 4)
         views.push_back({"HikCamera_shoot", 288});
 
-    auto &display = rm_utils::Display::getInstance();
+    auto &display = rm_utils::Display::get_instance();
     if (realtime)
         display.register_layout("armor", views, kArmorBlueprints[mask]);
     else
@@ -59,7 +59,7 @@ void ArmorDebug::unavailable(const cv::Mat &image, unsigned views, const std::st
     if (image.empty())
         return;
 
-    auto &display = rm_utils::Display::getInstance();
+    auto &display = rm_utils::Display::get_instance();
     const std::array<const char *, 4> names{"HikCamera", "HikCamera_track", "HikCamera_shoot", "HikCamera_track_pose"};
 
     // 缺姿态时保留本帧检测图；模式停用时可连检测窗口一起清理。
@@ -90,7 +90,7 @@ ArmorDebug::~ArmorDebug() = default;
 
 rm_utils::Display::Frame ArmorDebug::begin_frame(std::chrono::steady_clock::time_point timestamp) const
 {
-    return views_ ? rm_utils::Display::getInstance().begin_frame(timestamp) : rm_utils::Display::Frame{};
+    return views_ ? rm_utils::Display::get_instance().begin_frame(timestamp) : rm_utils::Display::Frame{};
 }
 
 void ArmorDebug::draw(std::chrono::steady_clock::time_point timestamp, const cv::Mat &image,
@@ -147,7 +147,7 @@ void ArmorDebugBase::show(const cv::Mat &image, std::vector<rm_utils::DisplayTex
     for (auto &text : texts)
         text.image_overlay = true;
 
-    rm_utils::Display::getInstance().display_add(window_name_, image, texts, points, lines);
+    rm_utils::Display::get_instance().display_add(window_name_, image, texts, points, lines);
 }
 
 } // namespace auto_aim

@@ -141,7 +141,7 @@ int main()
             using namespace std::chrono_literals;
             using tests::require;
             tests::TemporaryDirectory temporary;
-            const auto                root      = std::filesystem::absolute(std::filesystem::path(BUFF_PROJECT_DIR));
+            const auto                root      = std::filesystem::absolute(std::filesystem::path(VISION_SOURCE_DIR));
             const auto                aim_path  = temporary.path / "auto_aim.yaml";
             const auto                buff_path = temporary.path / "auto_buff.yaml";
             const auto                executor_path = temporary.path / "executor.yaml";
@@ -304,7 +304,7 @@ int main()
                     });
                     return CameraFrame{first, now, now};
                 }
-                const auto probe_frame = rm_utils::Display::getInstance().begin_frame(std::chrono::steady_clock::now());
+                const auto probe_frame = rm_utils::Display::get_instance().begin_frame(std::chrono::steady_clock::now());
                 require(!commands.packet(std::chrono::steady_clock::now()).found,
                         "Completed armor frame did not settle after its posterior arrived");
                 g_shutdown = true;
@@ -470,7 +470,7 @@ int main()
                         require(!commands.packet(std::chrono::steady_clock::now()).found,
                                 "Already-popped failed buff frame retained its command");
                         // 异常栈展开后显示帧锁必须已释放。
-                        const auto probe = rm_utils::Display::getInstance().begin_frame(std::chrono::steady_clock::now());
+                        const auto probe = rm_utils::Display::get_instance().begin_frame(std::chrono::steady_clock::now());
                         feed(serial, poses, commands, 0);
                         return CameraFrame{};
                     }
@@ -550,7 +550,7 @@ int main()
                 fail_draw_allocation = fail_draw_logic = false;
                 require(propagated && !commands.packet(std::chrono::steady_clock::now()).found,
                         "Internal error was swallowed or left an active command");
-                const auto probe = rm_utils::Display::getInstance().begin_frame(exposure);
+                const auto probe = rm_utils::Display::get_instance().begin_frame(exposure);
             }
 
             // 通过 OpenCV 的公开错误回调，在真实自瞄检测路径注入不同异常类型。

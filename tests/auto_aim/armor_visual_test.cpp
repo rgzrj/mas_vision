@@ -53,7 +53,7 @@ struct Display::Impl
 };
 Display::Display() : impl_(std::make_unique<Impl>()) {}
 Display::~Display() = default;
-Display &Display::getInstance()
+Display &Display::get_instance()
 {
     static Display value;
     return value;
@@ -111,7 +111,7 @@ int main()
             TrackDebug track_view(true);
             PoseDebug pose_view(true);
             ShootDebug shoot_view(true);
-            const std::filesystem::path root(BUFF_PROJECT_DIR);
+            const std::filesystem::path root(VISION_SOURCE_DIR);
             tests::TemporaryDirectory temporary;
             auto config                             = YAML::LoadFile((root / "config/auto_aim.yaml").string());
             auto aim                                = config["auto_aim"];

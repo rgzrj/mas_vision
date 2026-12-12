@@ -200,7 +200,7 @@ int run(int argc, char **argv)
     auto_buff::RuneShooter shooter(config_path);
     auto_buff::BuffDebug debug(config_path, !no_display);
     const unsigned views = no_display ? 0 : auto_buff::BuffDebug::enabled_views(config);
-    auto                  &display = rm_utils::Display::getInstance();
+    auto                  &display = rm_utils::Display::get_instance();
     if (no_display)
     {
         debug.disable();
@@ -465,7 +465,7 @@ int main(int argc, char **argv)
     catch (const std::exception &error)
     {
         g_shutdown = true;
-        rm_utils::Display::getInstance().shutdown();
+        rm_utils::Display::get_instance().shutdown();
         MAS_LOG_ERROR("GPU live profiling failed: {}", error.what());
         return 1;
     }

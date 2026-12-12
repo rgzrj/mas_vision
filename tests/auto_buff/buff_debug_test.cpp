@@ -25,7 +25,7 @@ TEST_MAIN
                            "Stage debug switches do not select independent windows");
             tests::TemporaryDirectory temporary;
             const auto file = temporary.path / "debug.rrd";
-            auto &display   = rm_utils::Display::getInstance();
+            auto &display   = rm_utils::Display::get_instance();
             display.start(false, tool::utf8(file));
             BuffDebug::configure_layout(7, false);
             cv::Mat image(240, 320, CV_8UC3, cv::Scalar(10, 20, 30));

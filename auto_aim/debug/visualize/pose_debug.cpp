@@ -8,7 +8,7 @@ namespace auto_aim
 {
 void PoseDebug::draw(const cv::Mat &bgr_img, const std::vector<Armor> &armors, const ArmorPose &pose)
 {
-    if (!enabled() || bgr_img.empty() || !rm_utils::Display::getInstance().image_due())
+    if (!enabled() || bgr_img.empty() || !rm_utils::Display::get_instance().image_due())
         return;
 
     std::vector<rm_utils::DisplayPoint> points;

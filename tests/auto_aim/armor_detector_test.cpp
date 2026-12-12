@@ -23,7 +23,7 @@ int main()
             require(std::abs(armor.rectangular_error - angles.deviation * CV_PI / 180.0) < 1e-5,
                     "Rectangular error is not the angular deviation in radians");
         }
-        const std::filesystem::path root(BUFF_PROJECT_DIR);
+        const std::filesystem::path root(VISION_SOURCE_DIR);
         tests::TemporaryDirectory temporary;
         const auto path = temporary.path / "auto_aim.yaml";
         auto config = YAML::LoadFile((root / "config/auto_aim.yaml").string());

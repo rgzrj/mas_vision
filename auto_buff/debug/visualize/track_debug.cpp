@@ -44,7 +44,7 @@ void TrackDebug::draw(const TrackResult &result, const cv::Mat &image)
         return;
 
     const double processing_fps = update_fps();
-    auto &display               = rm_utils::Display::getInstance();
+    auto &display               = rm_utils::Display::get_instance();
     if (display.values_enabled())
     {
         display.scalar("track/initialized", result.initialized);
@@ -152,7 +152,7 @@ void TrackDebug::draw(const TrackResult &result, const cv::Mat &image)
 
 void TrackDebug::clear()
 {
-    auto &display = rm_utils::Display::getInstance();
+    auto &display = rm_utils::Display::get_instance();
     if (!display.values_enabled())
         return;
     for (const char *name : {"initialized", "observed", "ready", "matched"})

@@ -30,7 +30,7 @@ int main()
         [&]
         {
             using tests::require;
-            const std::filesystem::path root(BUFF_PROJECT_DIR);
+            const std::filesystem::path root(VISION_SOURCE_DIR);
             tests::TemporaryDirectory directory;
             auto config                                = YAML::LoadFile((root / "config/auto_aim.yaml").string());
             auto track                                 = config["auto_aim"]["armor_track"];

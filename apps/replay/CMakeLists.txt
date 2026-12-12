@@ -12,7 +12,7 @@ endif()
 
 add_library(vision_replay STATIC replay.cpp armor_process.cpp buff_process.cpp)
 vision_target_options(vision_replay)
-target_link_libraries(vision_replay PUBLIC auto_buff auto_aim buff_io PRIVATE ${BUFF_YAML_TARGET})
+target_link_libraries(vision_replay PUBLIC auto_buff auto_aim rm_io PRIVATE ${VISION_YAML_TARGET})
 add_executable(mas_vision_replay main.cpp)
 vision_target_options(mas_vision_replay)
 target_link_libraries(mas_vision_replay PRIVATE vision_replay)

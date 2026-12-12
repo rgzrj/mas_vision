@@ -26,7 +26,7 @@ const char *appearance_name(Appearance value)
 
 void log_counts(const RuneObservation &result)
 {
-    auto &display = rm_utils::Display::getInstance();
+    auto &display = rm_utils::Display::get_instance();
     display.scalar("detect/count/markers", double(result.markers.size()));
     display.scalar("detect/count/boards", double(result.boards.size()));
     display.scalar("detect/count/light_arms", double(result.light_arms.size()));
@@ -40,7 +40,7 @@ void DetectDebug::draw(const RuneObservation &detection, const cv::Mat &image)
         return;
 
     const double processing_fps = update_fps();
-    auto &display               = rm_utils::Display::getInstance();
+    auto &display               = rm_utils::Display::get_instance();
     if (display.values_enabled())
         log_counts(detection);
     if (!display.image_due())
@@ -139,7 +139,7 @@ void DetectDebug::draw(const RuneObservation &detection, const cv::Mat &image)
 
 void DetectDebug::clear()
 {
-    if (rm_utils::Display::getInstance().values_enabled())
+    if (rm_utils::Display::get_instance().values_enabled())
         log_counts(RuneObservation{});
 }
 

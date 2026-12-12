@@ -15,7 +15,7 @@ void ShootDebug::draw(const cv::Mat &bgr_img, const std::optional<Target> &targe
 
     plot(result);
     const double fps = update_fps();
-    if (!rm_utils::Display::getInstance().image_due())
+    if (!rm_utils::Display::get_instance().image_due())
         return;
     const auto gimbal         = rm_utils::eulers(R_gimbal2world, 2, 1, 0);
     const double gimbal_yaw   = gimbal[0];
@@ -80,7 +80,7 @@ void ShootDebug::draw(const cv::Mat &bgr_img, const std::optional<Target> &targe
 
 void ShootDebug::plot(const AimResult &result)
 {
-    auto &display = rm_utils::Display::getInstance();
+    auto &display = rm_utils::Display::get_instance();
     if (!display.values_enabled())
         return;
     display.scalar("armor/shoot/angles/yaw_rad", result.aim_yaw);

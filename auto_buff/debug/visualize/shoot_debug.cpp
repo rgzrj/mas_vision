@@ -18,7 +18,7 @@ void ShootDebug::draw(const TrackResult &track, const std::optional<RuneShooter:
         return;
 
     const double processing_fps = update_fps();
-    auto &display               = rm_utils::Display::getInstance();
+    auto &display               = rm_utils::Display::get_instance();
     const bool values           = display.values_enabled();
     const bool image_due        = display.image_due();
     if (!values && !image_due)
@@ -107,7 +107,7 @@ void ShootDebug::draw(const TrackResult &track, const std::optional<RuneShooter:
 
 void ShootDebug::clear()
 {
-    auto &display = rm_utils::Display::getInstance();
+    auto &display = rm_utils::Display::get_instance();
     if (!display.values_enabled())
         return;
     display.scalar("shoot/valid", 0);

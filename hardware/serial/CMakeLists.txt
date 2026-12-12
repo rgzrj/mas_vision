@@ -20,4 +20,4 @@ vision_target_options(serial)
 target_include_directories(serial PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 
 target_link_libraries(serial PUBLIC hardware_common Eigen3::Eigen buff_utils serial_driver Threads::Threads
-                             PRIVATE ${BUFF_YAML_TARGET})
+                             PRIVATE ${VISION_YAML_TARGET})

@@ -55,7 +55,7 @@ int main(int argc, char *argv[])
         const auto stamp =
             std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch())
                 .count();
-        auto output = std::filesystem::path(BUFF_PROJECT_DIR) / "output/profiling" / std::to_string(stamp);
+        auto output = std::filesystem::path(VISION_SOURCE_DIR) / "output/profiling" / std::to_string(stamp);
         for (int i = 2; i < argc; i += 2)
         {
             if (i + 1 >= argc)
