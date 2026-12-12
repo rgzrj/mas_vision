@@ -119,7 +119,7 @@ auto SingleRunePnpSolution::image_points(const RuneBullseye &board, cv::Point2d 
  * @brief 使用 OpenCV PnP 求解符面位姿。
  * @return 成功时返回 true，结果位姿存储在 result 中。
  */
-auto SingleRunePnpSolution::solve(const RuneBullseye &board, cv::Point2d icon, const cv::Mat &camera_matrix,
+auto SingleRunePnpSolution::solve(const std::array<cv::Point2f, 5> &ordered, const cv::Mat &camera_matrix,
                                   const cv::Mat &distort_coeffs) -> bool
 {
     try
@@ -129,15 +129,11 @@ auto SingleRunePnpSolution::solve(const RuneBullseye &board, cv::Point2d icon, c
         if (fx <= 0.0 || fy <= 0.0)
             return false;
 
-        const auto ordered = image_points(board, icon);
-        if (!ordered)
-            return false;
-
         std::vector<cv::Point3f> object_points;
         object_points.reserve(RunePagePoints::kPoints.size());
         for (const auto &point : RunePagePoints::kPoints)
             object_points.emplace_back(point.x(), point.y(), point.z());
-        const auto image_points = std::vector(ordered->begin(), ordered->end());
+        const auto image_points = std::vector(ordered.begin(), ordered.end());
 
         // 旋转向量和平移向量
         auto rota_vec      = cv::Vec3d{};

@@ -29,13 +29,12 @@ struct SingleRunePnpSolution
 
     /**
      * @brief 使用本次观测求解相机系位姿，标定参数仅在调用期间使用。
-     * @param board 符板观测；直接复用公共观测，不另存输入副本。
-     * @param icon 本次与符板配对的 R 点，坐标为原图像素。
+     * @param ordered 已排序的 R、上、左、下、右五点，使用原图像素坐标。
      * @param camera_matrix 相机内参，3x3，CV_64F。
      * @param distort_coeffs 相机畸变系数，沿用 RuneCamera 加载的标定。
      * @return 成功时返回 true，位姿写入 result。
      */
-    auto solve(const RuneBullseye &board, cv::Point2d icon, const cv::Mat &camera_matrix, const cv::Mat &distort_coeffs)
+    auto solve(const std::array<cv::Point2f, 5> &ordered, const cv::Mat &camera_matrix, const cv::Mat &distort_coeffs)
         -> bool;
 };
 

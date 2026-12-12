@@ -72,7 +72,9 @@ void check_tracker_sine_prediction() {
                              "distort_coeffs: [0,0,0,0,0]}\n"
                              "handeye_calibration: {R_camera2gimbal: [0,0,1,-1,0,0,0,-1,0], "
                              "t_camera2gimbal: [0,0,0], R_gimbal2imubody: [1,0,0,0,1,0,0,0,1]}\n";
-    auto_buff::RmcsTracker tracker(camera, YAML::Node{});
+    const auto track_config = directory.path / "auto_buff.yaml";
+    std::ofstream(track_config) << "auto_buff: {track: {}}\n";
+    auto_buff::RmcsTracker tracker(track_config, camera);
     const auto truth = [](double time) {
         return .4 + 1.13 * time - .86 / 1.937 * std::cos(1.937 * time + .7);
     };

@@ -343,10 +343,10 @@ int main()
                                             return text.content.starts_with("R: ") && !text.image_overlay;
                                         }),
                         "Target labels expanded the detect HUD background over the image");
-                auto_buff::RmcsTracker rune(root / "config/hikcamera.yaml", YAML::Load("debug: true"));
-                const auto track       = rune.update(detection.observation, 2);
                 const auto buff_config = temporary.path / "buff_shoot.yaml";
                 std::ofstream(buff_config) << "auto_buff: {detect: {common: {debug: true}}, track: {debug: true}, shoot: {debug: true}}\n";
+                auto_buff::RmcsTracker rune(buff_config, root / "config/hikcamera.yaml");
+                const auto track = rune.update(detection.observation, 2);
                 auto_buff::RuneShooter fire(buff_config);
                 auto_buff::BuffDebug buff_debug(buff_config, false);
                 const auto aimed = fire.shoot(track, time);

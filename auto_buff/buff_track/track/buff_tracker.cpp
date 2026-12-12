@@ -7,17 +7,15 @@
 #include <Eigen/Geometry>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
+#include <yaml-cpp/yaml.h>
 
 namespace auto_buff
 {
 RmcsTracker::RmcsTracker(const std::filesystem::path &config_path, const std::filesystem::path &camera_config)
-    : RmcsTracker(camera_config, YAML::LoadFile(config_path.string())["auto_buff"]["track"])
-{
-}
-
-RmcsTracker::RmcsTracker(const std::filesystem::path &camera_config, const YAML::Node &settings)
     : camera_(camera_config)
 {
+    const auto settings = YAML::LoadFile(config_path.string())["auto_buff"]["track"];
     // 丢失计时和显示预测时长分开配置，均使用媒体/曝光时间，而非循环运行耗时。
     timeout_ = settings["lost_timeout_s"].as<double>(1.5);
     horizon_ = settings["prediction_seconds"].as<double>(.1);
@@ -69,10 +67,13 @@ void RmcsTracker::reset()
     last_time_      = -1;
     corrected_time_ = -1;
     color_          = EnemyColor::UNKNOWN;
+    frame_gimbal_orientation_.reset();
 }
 
 TrackResult RmcsTracker::update(const RuneObservation &detection, double seconds)
 {
+    // 先消费本帧姿态；异常或内部重建均不把它遗留给后续帧。
+    const auto frame_orientation = std::exchange(frame_gimbal_orientation_, std::nullopt);
     if (!std::isfinite(seconds) || seconds < 0)
         throw std::runtime_error("Invalid media timestamp");
     // 时间倒退或中断过久时旧模型已不适用；短时漏检仍走下面的 predict 分支。
@@ -143,8 +144,11 @@ TrackResult RmcsTracker::update(const RuneObservation &detection, double seconds
         model_->update_transform(camera_.camera_to_world());
         // 先把历史模型推进到本帧，再用该位姿重建本帧大符灯臂。
         model_->predict(seconds - last_time_, stamp);
-        const auto state = model_->state();
-        frame_pose       = RunePose{state.center_in_world(), state.face_yaw, state.rotation_angle, {}, {}};
+        if (!detection.light_arms.empty())
+        {
+            const auto state = model_->state();
+            frame_pose       = RunePose{state.center_in_world(), state.face_yaw, state.rotation_angle, {}, {}};
+        }
     }
     else
     {
@@ -152,36 +156,38 @@ TrackResult RmcsTracker::update(const RuneObservation &detection, double seconds
                                      camera_.camera_to_world(), icons, bullseyes);
     }
 
-    if (!detection.light_arms.empty())
+    if (frame_pose && !detection.light_arms.empty())
     {
         std::vector<LightArm> arms;
         for (const auto &arm : detection.light_arms)
             if (arm.color == color_)
                 arms.push_back(arm);
-        if (frame_pose)
-            result.geometry_boards =
-                reconstruct_big_activated(arms, camera_.camera_matrix(), camera_.distort_coeffs(),
-                                          camera_.camera_to_world(), config_, *frame_pose, bullseyes);
-        for (const auto &board : result.geometry_boards)
+        result.geometry_boards =
+            reconstruct_big_activated(arms, camera_.camera_matrix(), camera_.distort_coeffs(),
+                                      camera_.camera_to_world(), config_, *frame_pose, bullseyes);
+        // 初始化帧保留诊断几何；只有已有模型才消费重建的校正观测。
+        if (model_)
         {
-            auto_buff::RuneBullseye converted{};
-            converted.center = cv::Point2d(board.center);
-            converted.active = true;
-            converted.score  = 1.;
-            bullseyes.push_back(converted);
+            for (const auto &board : result.geometry_boards)
+            {
+                auto_buff::RuneBullseye converted{};
+                converted.center = cv::Point2d(board.center);
+                converted.active = true;
+                converted.score  = 1.;
+                bullseyes.push_back(converted);
+            }
         }
     }
-    result.gimbal_orientation = frame_gimbal_orientation_;
-    frame_gimbal_orientation_.reset();
+    result.gimbal_orientation = frame_orientation;
     bool initialized_now = false;
     // 未初始化时只尝试几何建模；成功后的后续帧才执行 EKF 预测和观测校正。
     if (!model_)
     {
-        auto model = std::make_unique<auto_buff::RuneModel>(config_);
-        model->update_camera(camera_.camera_matrix(), camera_.distort_coeffs());
-        model->update_transform(camera_.camera_to_world());
         if (frame_pose)
         {
+            auto model = std::make_unique<auto_buff::RuneModel>(config_);
+            model->update_camera(camera_.camera_matrix(), camera_.distort_coeffs());
+            model->update_transform(camera_.camera_to_world());
             model->init(*frame_pose, stamp);
             model_          = std::move(model);
             corrected_time_ = seconds;

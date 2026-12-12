@@ -10,7 +10,6 @@
 #include <optional>
 #include <string>
 #include <vector>
-#include <yaml-cpp/yaml.h>
 
 namespace auto_buff
 {
@@ -43,13 +42,10 @@ class RmcsTracker
 {
 public:
     /**
-     * @brief 创建位姿相机并读取 RMCS 跟踪参数；相机 YAML 由 pose 内部加载。
+     * @brief 读取跟踪参数并创建位姿相机；相机 YAML 由 pose 内部加载。
+     * @param config_path 业务 YAML，从 auto_buff.track 读取跟踪参数。
      * @param camera_config 包含 calibration 和完整 handeye_calibration 的相机 YAML。
-     * @param track_config track 配置节点，含丢失时长、预测时长及原版模型门限。
      */
-    RmcsTracker(const std::filesystem::path &camera_config, const YAML::Node &track_config);
-
-    /// 实机/回放入口：读取 track 参数，将相机配置路径交给 pose 内部加载。
     RmcsTracker(const std::filesystem::path &config_path, const std::filesystem::path &camera_config);
     ~RmcsTracker();
 
@@ -58,10 +54,11 @@ public:
      * @param detection 本帧全部候选；初始位姿需要 R 和完整待击板的真实端点。
      * @param media_seconds 曝光/媒体时间，单位秒；倒退或长间隔会重新初始化。
      * @return 当前状态、关联观测和未来投影；初始化失败时 initialized=false。
+     * @note 入口消费一次已设置的本帧姿态；处理失败时也不会将姿态留给下一帧。
      */
     TrackResult update(const RuneObservation &detection, double media_seconds);
 
-    /// 清空模型、颜色和计时；相机参数及手眼标定继续保留。
+    /// 清空模型、颜色、计时及未消费姿态；相机参数及手眼标定继续保留。
     void reset();
     /**
      * @brief 用曝光时刻的 IMU 姿态更新相机到世界的变换。

@@ -51,14 +51,10 @@ struct PoseSolver
     };
 
     // 用完整五点重新投影，返回误差平方和与最大像素误差，避免只信任 PnP 成功标志。
-    auto evaluate_seed_reprojection(const RuneBullseye &board, cv::Point2d icon, const Eigen::Vector3d &xyz_in_camera,
+    auto evaluate_seed_reprojection(const std::array<cv::Point2f, 5> &image_points, const Eigen::Vector3d &xyz_in_camera,
                                     const Eigen::Quaterniond &q_rune2camera) const
         -> std::optional<std::pair<double, double>>
     {
-        const auto image_points_opt = SingleRunePnpSolution::image_points(board, icon);
-        if (!image_points_opt)
-            return std::nullopt;
-
         auto camera_points = std::array<cv::Point3d, 5>{};
         for (const auto &[index, point] : RunePagePoints::kPoints | std::views::enumerate)
         {
@@ -70,12 +66,12 @@ struct PoseSolver
         // 计算五点的重投影误差平方和与最大误差，避免只信任 PnP 成功标志。
         const auto projected_points =
             rm_utils::util::reproject_points(camera_points, observable.camera_matrix, observable.distort_coeffs);
-        if (projected_points.size() != image_points_opt->size())
+        if (projected_points.size() != image_points.size())
             return std::nullopt;
 
         auto sse       = 0.0;
         auto max_error = 0.0;
-        for (const auto &[projected, detected] : std::views::zip(projected_points, *image_points_opt))
+        for (const auto &[projected, detected] : std::views::zip(projected_points, image_points))
         {
             const auto dx   = static_cast<double>(projected.x - detected.x);
             const auto dy   = static_cast<double>(projected.y - detected.y);
@@ -158,14 +154,17 @@ struct PoseSolver
                              std::span<const RuneBullseye> other_inactive_bullseyes) const
         -> std::optional<InitCandidate>
     {
+        const auto image_points = SingleRunePnpSolution::image_points(seed, icon.center);
+        if (!image_points)
+            return std::nullopt;
         auto pnp = SingleRunePnpSolution{};
-        if (!pnp.solve(seed, icon.center, observable.camera_matrix, observable.distort_coeffs))
+        if (!pnp.solve(*image_points, observable.camera_matrix, observable.distort_coeffs))
             return std::nullopt;
 
         const auto xyz_in_camera = pnp.result.xyz_in_camera;
         const auto q_rune2camera = pnp.result.q_rune2camera.normalized();
 
-        const auto seed_error = evaluate_seed_reprojection(seed, icon.center, xyz_in_camera, q_rune2camera);
+        const auto seed_error = evaluate_seed_reprojection(*image_points, xyz_in_camera, q_rune2camera);
         if (!seed_error)
             return std::nullopt;
 

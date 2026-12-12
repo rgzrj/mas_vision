@@ -9,7 +9,7 @@
 namespace auto_buff
 {
 // 原版运动积分及瞄准点几何。未来预测调用前先复制 RuneState。
-// 仅推进状态副本；跟踪器的 EKF 后验和协方差不受未来外推影响。
+// 对状态副本进行状态预测；跟踪器的 EKF 后验和协方差不受未来外推影响。
 auto RuneState::transition(double seconds) -> void
 {
     if (sine_valid)
@@ -37,14 +37,19 @@ auto RuneState::transition(double seconds) -> void
     }
 }
 
+/// 计算符面中心在世界坐标系下的坐标。
 auto RuneState::center_in_world() const -> Eigen::Vector3d
 {
     return {x, y, z};
 }
 
+/**
+ * @param now 当前时间
+ * @return 瞄准点列表
+ */
 auto RuneState::get_aimpoints(rm_utils::Timestamp now) const -> AimPoints
 {
-    // 预热由记录/实机时钟和模型初始化时刻共同决定，不依赖程序执行了多少帧。
+    // 正弦运动模型预热 6 秒，匀速运动模型预热 3 秒。
     const auto converge_duration = std::chrono::seconds{sine_valid ? 6 : 3};
     if (now - start_timestamp < converge_duration)
         return {};
@@ -59,6 +64,7 @@ auto RuneState::get_aimpoints(rm_utils::Timestamp now) const -> AimPoints
 
         auto aimpoint = AimPoint{};
         {
+            // 计算符板中心在世界坐标系下的坐标、速度和加速度。
             const auto alpha = rotation_angle + slot * 2.0 * std::numbers::pi / 5.0;
             const auto sin_a = std::sin(alpha);
             const auto cos_a = std::cos(alpha);

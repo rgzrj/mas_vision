@@ -63,7 +63,9 @@ int main()
             require(!shooter.shoot(tracking, tracking.timestamp), "Uninitialized shoot produced an aim");
             auto_buff::TraditionalDetector off_detector(tests::traditional_config(), YAML::LoadFile(camera.string()));
             const auto off_observation = tests::detect(off_detector, blank, 0);
-            auto_buff::RmcsTracker off_tracker(camera, YAML::Node{});
+            const auto off_config = temporary.path / "buff_off.yaml";
+            std::ofstream(off_config) << "auto_buff: {track: {}}\n";
+            auto_buff::RmcsTracker off_tracker(off_config, camera);
             const auto off_tracking = off_tracker.update(off_observation.observation, 0);
             auto_buff::RuneShooter off_shooter(auto_buff::RuneShooter::Config{});
             require(!off_shooter.shoot(off_tracking, off_tracking.timestamp) && tracking.status == off_tracking.status &&

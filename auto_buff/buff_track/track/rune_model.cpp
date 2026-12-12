@@ -101,7 +101,7 @@ struct RuneModel::Impl
     rm_utils::Timestamp current_stamp;
     RunePredictor predictor;
 
-    explicit Impl(const RuneConfig &cfg) noexcept
+    explicit Impl(const RuneConfig &cfg)
     {
         config = cfg;
         context.set_noise(config);
@@ -196,25 +196,18 @@ struct RuneModel::Impl
 
     // 单个二维像素观测的 EKF 校正；只有数值有效时才提交新状态和协方差。
 
-    auto update(const Eigen::Vector2d &observed, int feature_id) noexcept -> bool
+    auto update(const Eigen::Vector2d &innovation, const ObsJacobian &jacobian,
+                const ObservationNoise &innovation_covariance) -> bool
     {
         const auto prior_state      = context.posteriors_state;
         const auto prior_covariance = context.posteriors_covariance;
-        const auto pred             = observable.points_in_image[feature_id];
-
-        auto innovation = Eigen::Vector2d{observed - pred};
-        if (innovation.hasNaN())
-            return false;
-
-        auto jacobian = make_observation_jacobian(feature_id);
-        if (jacobian.hasNaN())
+        if (!innovation.allFinite() || !jacobian.allFinite() || !innovation_covariance.allFinite())
             return false;
 
         ObservationNoise noise_obs = ObservationNoise::Identity() * config.noise_observation;
 
-        auto innovation_covariance = jacobian * prior_covariance * jacobian.transpose() + noise_obs;
-        auto innovation_cov_inv    = innovation_covariance.inverse();
-        if (innovation_cov_inv.hasNaN())
+        const ObservationNoise innovation_cov_inv = innovation_covariance.inverse();
+        if (!innovation_cov_inv.allFinite())
             return false;
 
         KalmanGain kalman_gain = prior_covariance * jacobian.transpose() * innovation_cov_inv;
@@ -222,7 +215,7 @@ struct RuneModel::Impl
         auto posterior_state = StateVector{prior_state};
         posterior_state.noalias() += kalman_gain * innovation;
 
-        if (posterior_state.hasNaN() || !posterior_state.allFinite())
+        if (!posterior_state.allFinite())
             return false;
         posterior_state[kPsi] = rm_utils::limit_rad(posterior_state[kPsi]);
 
@@ -238,7 +231,7 @@ struct RuneModel::Impl
 
     // 初始化：PnP 给出中心、符面偏航和相位；初始角速度置零，再用 R/种子中心校正。
 
-    auto init(const RunePose &pose, rm_utils::Timestamp timestamp) noexcept -> void
+    auto init(const RunePose &pose, rm_utils::Timestamp timestamp) -> void
     {
         context.posteriors_state       = StateVector::Zero();
         context.posteriors_state[kX]   = pose.center_in_world.x();
@@ -258,8 +251,18 @@ struct RuneModel::Impl
 
         observable.update(context.posteriors_state);
 
-        update(Eigen::Vector2d{pose.icon_pixel.x, pose.icon_pixel.y}, 0);
-        update(Eigen::Vector2d{pose.seed_pixel.x, pose.seed_pixel.y}, 1);
+        const std::array seed_pixels{pose.icon_pixel, pose.seed_pixel};
+        const ObservationNoise noise = ObservationNoise::Identity() * config.noise_observation;
+        for (int feature = 0; feature < 2; ++feature)
+        {
+            // 初始化保留两次顺序校正，不额外套用关联阶段的距离检查。
+            const Eigen::Vector2d innovation =
+                Eigen::Vector2d(seed_pixels[feature].x, seed_pixels[feature].y) - observable.points_in_image[feature];
+            const auto jacobian = make_observation_jacobian(feature);
+            const ObservationNoise covariance =
+                jacobian * context.posteriors_covariance * jacobian.transpose() + noise;
+            update(innovation, jacobian, covariance);
+        }
 
         association.matched.clear();
         association.predicted.clear();
@@ -276,7 +279,7 @@ struct RuneModel::Impl
 
     // 正常帧先 predict，再 correct；即使没有观测也要推进时间、协方差和正弦相位。
 
-    auto predict(double dt, rm_utils::Timestamp stamp) noexcept -> void
+    auto predict(double dt, rm_utils::Timestamp stamp) -> void
     {
         current_stamp = stamp;
 
@@ -298,7 +301,7 @@ struct RuneModel::Impl
     // 校正：更新投影与板位时限 → 类型约束关联 → 顺序 EKF 更新 → 用真实校正样本拟合。
 
     auto correct(std::span<const auto_buff::RuneIcon> icons,
-                 std::span<const auto_buff::RuneBullseye> bullseyes) noexcept -> bool
+                 std::span<const auto_buff::RuneBullseye> bullseyes) -> bool
     {
 
         for (auto &&[inactive, timeout] : std::views::zip(blade_inactive, blade_inactive_timeout))
@@ -341,21 +344,15 @@ struct RuneModel::Impl
         const auto N = static_cast<int>(observations.size());
         const auto M = Observable::kFeatureCount;
 
-        struct PredInfo
-        {
-            ObsJacobian H;
-            ObservationNoise S;
-        };
-
-        auto pred_infos = std::array<PredInfo, M>{};
+        auto innovation_covariances = std::array<ObservationNoise, M>{};
 
         ObservationNoise R = ObservationNoise::Identity() * config.noise_observation;
         const auto &P      = context.posteriors_covariance;
 
         for (int j = 0; j < M; ++j)
         {
-            pred_infos[j].H = make_observation_jacobian(j);
-            pred_infos[j].S = pred_infos[j].H * P * pred_infos[j].H.transpose() + R;
+            const auto jacobian = make_observation_jacobian(j);
+            innovation_covariances[j] = jacobian * P * jacobian.transpose() + R;
         }
 
         // 用平方马氏距离构造代价矩阵；不可见点和类型不符的组合保持无穷大。
@@ -377,7 +374,7 @@ struct RuneModel::Impl
                     continue;
 
                 auto innovation = observations[i].pixel - observable.points_in_image[j];
-                auto d2         = rm_utils::util::mahalanobis_distance(innovation, pred_infos[j].S);
+                auto d2         = rm_utils::util::mahalanobis_distance(innovation, innovation_covariances[j]);
                 if (!d2)
                     continue;
                 cost(i, j) = *d2;
@@ -396,15 +393,19 @@ struct RuneModel::Impl
             if (j < 0 || j >= M)
                 continue;
 
-            // 前一个观测可能已经改变状态与协方差，此处按最新结果检查创新的数值有效性。
+            // 前一个观测可能使特征不可见，不能将零增益校正计为成功观测。
+            if (!observable.visible[j])
+                continue;
+            // 每条观测按最新后验重算一次；距离检查和校正共用本次 H/S。
             auto innovation      = observations[i].pixel - observable.points_in_image[j];
             const auto current_h = make_observation_jacobian(j);
-            auto d2              = rm_utils::util::mahalanobis_distance(
-                innovation, current_h * context.posteriors_covariance * current_h.transpose() + R);
+            const ObservationNoise covariance =
+                current_h * context.posteriors_covariance * current_h.transpose() + R;
+            auto d2 = rm_utils::util::mahalanobis_distance(innovation, covariance);
             if (!d2)
                 continue;
 
-            if (!update(observations[i].pixel, j))
+            if (!update(innovation, current_h, covariance))
                 continue;
             if (!observations[i].is_icon && j != Observable::kFeatureIcon)
             {
@@ -481,7 +482,7 @@ struct RuneModel::Impl
 
 // 对外接口只转发到模型实现，保持 EKF 与关联缓存的唯一所有权。
 
-RuneModel::RuneModel(const RuneConfig &cfg) noexcept : pimpl{std::make_unique<Impl>(cfg)} {}
+RuneModel::RuneModel(const RuneConfig &cfg) : pimpl{std::make_unique<Impl>(cfg)} {}
 
 RuneModel::~RuneModel() noexcept = default;
 
@@ -495,18 +496,18 @@ auto RuneModel::update_transform(const Eigen::Isometry3d &t) noexcept -> void
     pimpl->update_transform(t);
 }
 
-auto RuneModel::init(const RunePose &pose, rm_utils::Timestamp timestamp) noexcept -> void
+auto RuneModel::init(const RunePose &pose, rm_utils::Timestamp timestamp) -> void
 {
     pimpl->init(pose, timestamp);
 }
 
-auto RuneModel::predict(double dt, rm_utils::Timestamp now) noexcept -> void
+auto RuneModel::predict(double dt, rm_utils::Timestamp now) -> void
 {
     pimpl->predict(dt, now);
 }
 
 auto RuneModel::correct(std::span<const auto_buff::RuneIcon> icons,
-                        std::span<const auto_buff::RuneBullseye> bullseyes) noexcept -> bool
+                        std::span<const auto_buff::RuneBullseye> bullseyes) -> bool
 {
     return pimpl->correct(icons, bullseyes);
 }

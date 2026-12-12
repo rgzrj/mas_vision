@@ -1,7 +1,11 @@
 #include "auto_buff/buff_track/track/buff_tracker.hpp"
+#include "auto_buff/buff_track/track/rune_model.hpp"
+#include "auto_buff/buff_track/pose/rune_projection.hpp"
 #include "tests/common/synthetic_rune.hpp"
 #include "tests/common/test.hpp"
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <limits>
@@ -27,14 +31,96 @@ int main() {
                               "t_camera2gimbal: [0.1,0.2,0.3], R_gimbal2imubody: [1,0,0,0,1,0,0,0,1]}\n";
         const cv::Mat image = cv::Mat::zeros(540, 960, CV_8UC3);
         std::array<double, 9> k{900, 0, 480, 0, 900, 270, 0, 0, 1};
-        auto_buff::RmcsTracker calibrated_tracker(hik, YAML::Node{});
+        const auto track_config = temporary / "auto_buff.yaml";
+        std::ofstream(track_config) << "auto_buff: {track: {lost_timeout_s: 1.5, prediction_seconds: 0.1}}\n";
+        auto_buff::RmcsTracker calibrated_tracker(track_config, hik);
         const auto calibrated = calibrated_tracker.update(
             synthetic(0, k, Eigen::Quaterniond::Identity(), Eigen::Vector3d(.1, .2, .3)), 0);
         require(calibrated.initialized &&
                     cv::norm(cv::Vec3d(calibrated.state.x - 5, calibrated.state.y, calibrated.state.z)) < .05,
                 "Optical-to-RMCS handeye conversion changed");
-        auto options = YAML::Load("track: { lost_timeout_s: 1.5, prediction_seconds: 0.1 }");
-        auto_buff::RmcsTracker tracker(camera, options["track"]);
+        // 无效相机输入触发的 OpenCV 异常必须能越过模型/投影边界，由上层处理。
+        {
+            auto_buff::RuneModel model({});
+            model.update_camera(cv::Mat::eye(1, 1, CV_64F), cv::Mat::zeros(1, 5, CV_64F));
+            bool propagated = false;
+            try {
+                model.init({Eigen::Vector3d(0, 0, 5), 0, 0, {}, {}}, {});
+            } catch (const cv::Exception &) {
+                propagated = true;
+            }
+            require(propagated, "Projection exception did not propagate through RuneModel::init");
+        }
+        {
+            auto_buff::RuneObservable projection;
+            auto_buff::RuneStateVector invalid = auto_buff::RuneStateVector::Zero();
+            invalid[auto_buff::kZ] = std::numeric_limits<double>::infinity();
+            projection.update(invalid);
+            require(std::ranges::none_of(projection.visible, [](bool value) { return value; }),
+                    "Nonfinite camera points were marked visible");
+        }
+        {
+            // 大创新的 R 校正将板位推至近裁剪面后；后续板观测不能按零增益续期。
+            cv::Mat intrinsic = (cv::Mat_<double>(3, 3) << 900, 0, 480, 0, 900, 270, 0, 0, 1);
+            cv::Mat distortion = cv::Mat::zeros(1, 5, CV_64F);
+            Eigen::Isometry3d transform = Eigen::Isometry3d::Identity();
+            transform.linear() = rune_face_to_world(0);
+            RuneStateVector values = RuneStateVector::Zero();
+            values[kX] = .21;
+            values[kY] = .01;
+            values[kZ] = .01;
+            RuneObservable projection{intrinsic, distortion, transform};
+            projection.update(values);
+            const auto icon_pixel = projection.points_in_image[0];
+            const auto board_pixel = projection.points_in_image[1];
+            require(projection.visible[0] && projection.visible[1], "Visibility fixture starts behind camera");
+            RuneConfig config;
+            config.gate_threshold = 1e15; // 允许极端创新进入顺序校正，专门验证可见性边界。
+            RuneModel model(config);
+            model.update_camera(intrinsic, distortion);
+            model.update_transform(transform);
+            model.init({Eigen::Vector3d(.21, .01, .01), 0, 0,
+                        {icon_pixel.x(), icon_pixel.y()}, {board_pixel.x(), board_pixel.y()}}, {});
+            model.predict(.02, rm_utils::Timestamp{} + std::chrono::milliseconds(20));
+            RuneIcon icon{};
+            icon.center = {480 + 100 * (icon_pixel.x() - 480), 270 + 100 * (icon_pixel.y() - 270)};
+            RuneBullseye board{};
+            board.center = {board_pixel.x(), board_pixel.y()};
+            board.active = false;
+            require(!model.correct(std::array{icon}, std::array{board}),
+                    "Invisible board was counted as a pending-board correction");
+            const auto &matched = model.association().matched;
+            const auto state = model.state();
+            values << state.x, state.y, state.z, state.rotation_speed, state.rotation_angle, state.face_yaw;
+            projection.update(values);
+            require(!projection.visible[1] && matched.size() == 1 && matched.front().feature_id == 0,
+                    "Invisible board remained in accepted observations");
+            require(state.update_count == 0 &&
+                        std::ranges::none_of(state.inactive, [](bool value) { return value; }),
+                    "Invisible correction entered fitting or extended blade validity");
+        }
+        {
+            auto_buff::RmcsTracker probe(track_config, camera);
+            probe.set_imu_orientation(Eigen::Quaterniond::Identity());
+            probe.reset();
+            require(!probe.update({}, 0).gimbal_orientation, "Explicit reset retained an unconsumed pose");
+            probe.set_imu_orientation(Eigen::Quaterniond::Identity());
+            bool rejected = false;
+            try {
+                (void)probe.update({}, -1);
+            } catch (const std::runtime_error &) {
+                rejected = true;
+            }
+            require(rejected && !probe.update({}, .02).gimbal_orientation,
+                    "Rejected frame leaked its pose to the next update");
+            // 时间跳变在 update 内部重置模型，仍须保留本帧已配对的姿态。
+            probe.set_imu_orientation(Eigen::Quaterniond::Identity());
+            require(probe.update({}, 2).gimbal_orientation.has_value(),
+                    "Internal reset discarded the current frame pose");
+            require(!probe.update({}, 2.02).gimbal_orientation,
+                    "Internal reset caused a frame pose to be consumed twice");
+        }
+        auto_buff::RmcsTracker tracker(track_config, camera);
         auto only_single = synthetic(0, k);
         for (auto &b : only_single.boards)
             b.appearance = auto_buff::Appearance::single_ring;
@@ -109,7 +195,9 @@ int main() {
                                         "  R_camera2gimbal: [0,0,1,-1,0,0,0,-1,0]\n"
                                         "  t_camera2gimbal: [0.1,0.02,0.03]\n"
                                         "  R_gimbal2imubody: [0,1,0,-1,0,0,0,0,1]\n";
-        auto_buff::RmcsTracker moving_tracker(moving_camera, YAML::Load("lost_timeout_s: 0.5"));
+        const auto moving_config = temporary / "moving_buff.yaml";
+        std::ofstream(moving_config) << "auto_buff: {track: {lost_timeout_s: 0.5}}\n";
+        auto_buff::RmcsTracker moving_tracker(moving_config, moving_camera);
         const Eigen::Quaterniond basis(Eigen::AngleAxisd(-std::numbers::pi / 2, Eigen::Vector3d::UnitZ()));
         auto_buff::TrackResult moving_state;
         for (int i = 0; i <= 225; ++i) {

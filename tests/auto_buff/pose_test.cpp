@@ -17,7 +17,7 @@
 #include <limits>
 #include <numbers>
 
-static void check_big_activated(const std::filesystem::path &camera_yaml)
+static void check_big_activated(const std::filesystem::path &camera_yaml, const std::filesystem::path &track_config)
 {
     using namespace auto_buff;
     using tests::require;
@@ -204,7 +204,7 @@ static void check_big_activated(const std::filesystem::path &camera_yaml)
                 require(detection.observation.light_arms[0].arm_points == arm.arm_points,
                         "Contour extraction overwrote semantic arm points");
                 filter_rune_observations(detection, RuneMode::big, auto_buff::EnemyColor::RED);
-                RmcsTracker tracker(camera_yaml, YAML::Node{});
+                RmcsTracker tracker(track_config, camera_yaml);
                 const auto initialized = tracker.update(detection.observation, 0);
                 require(initialized.initialized && initialized.geometry_boards.size() == 1,
                         "Three-class detect/pose/RMCS integration failed under the refinement switch");
@@ -221,7 +221,7 @@ static void check_big_activated(const std::filesystem::path &camera_yaml)
                                                 }),
                         "Original RMCS correct() did not consume the derived active center");
                 const auto only_arm = make_pose_detection({rendered.raw}, image, refine, timing);
-                RmcsTracker uninitialized(camera_yaml, YAML::Node{});
+                RmcsTracker uninitialized(track_config, camera_yaml);
                 require(!uninitialized.update(only_arm.observation, 0).initialized,
                         "An activated arm initialized RMCS without a pending board");
             }
@@ -261,8 +261,10 @@ int main()
                                           "distort_coeffs: [0,0,0,0,0]}\n"
                                           "handeye_calibration: {R_camera2gimbal: [0,0,1,-1,0,0,0,-1,0], "
                                           "t_camera2gimbal: [0,0,0], R_gimbal2imubody: [1,0,0,0,1,0,0,0,1]}\n";
+            const auto track_config = directory.path / "auto_buff.yaml";
+            std::ofstream(track_config) << "auto_buff: {track: {}}\n";
             auto_buff::RuneCamera pose_camera(camera_yaml);
-            check_big_activated(camera_yaml);
+            check_big_activated(camera_yaml, track_config);
             const auto &intrinsic        = pose_camera.camera_matrix();
             const auto &distortion       = pose_camera.distort_coeffs();
             const auto &camera_transform = pose_camera.camera_to_world();
@@ -292,7 +294,7 @@ int main()
                         observation.observation.boards.front().features_valid,
                     "SZU five-point protocol failed before PnP");
             // 指定红色检测后，无色 R 应配合红色待击板建立模型。
-            auto_buff::RmcsTracker tracker(camera_yaml, YAML::Node{});
+            auto_buff::RmcsTracker tracker(track_config, camera_yaml);
             const auto tracked = tracker.update(observation.observation, 0);
             require(tracked.initialized && tracked.color == auto_buff::EnemyColor::RED,
                     "YOLO red selection prevented RMCS initialization with a real red board");

@@ -36,7 +36,7 @@ struct RuneObservable
      * @param state 当前六维状态 [x,y,z,角速度,转角,符面偏航]，单位为米、秒和弧度。
      * @note 只刷新投影缓存，不校正或预测状态。
      */
-    auto update(const RuneStateVector &state) noexcept -> void;
+    auto update(const RuneStateVector &state) -> void;
 };
 
 } // namespace auto_buff

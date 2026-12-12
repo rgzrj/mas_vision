@@ -9,7 +9,7 @@
 
 namespace auto_buff
 {
-auto RuneObservable::update(const RuneStateVector &state) noexcept -> void
+auto RuneObservable::update(const RuneStateVector &state) -> void
 {
     constexpr double kMinDepth = 0.1;
 
@@ -34,7 +34,7 @@ auto RuneObservable::update(const RuneStateVector &state) noexcept -> void
         points_in_camera[i] = camera;
 
         // 无效点显式标为不可见，供后续关联跳过，不把 (0,0) 当作观测。
-        if (camera.z() > kMinDepth)
+        if (camera.allFinite() && camera.z() > kMinDepth)
         {
             const auto projected = rm_utils::util::reproject_point(camera, camera_matrix, distort_coeffs);
             points_in_image[i]   = Eigen::Vector2d{projected.x, projected.y};

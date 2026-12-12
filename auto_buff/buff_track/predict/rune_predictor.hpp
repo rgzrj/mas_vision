@@ -29,7 +29,7 @@ public:
                  double rotation_angle, RunePrediction &prediction);
 
 private:
-    rm_utils::RuneEnergyFitter fitter_;
+    rm_utils::RuneEnergyFitter fitter_;      // 运动拟合器，恒速/正弦模型的数值拟合
     rm_utils::Timestamp force_sine_until_{}; // 在此时刻之前优先采用可用的正弦解。
 };
 

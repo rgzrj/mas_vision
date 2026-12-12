@@ -15,6 +15,7 @@ void RunePredictor::reset()
 void RunePredictor::correct(int pending_count, int active_count, rm_utils::Timestamp current_stamp, double t_now,
                             double rotation_angle, RunePrediction &prediction)
 {
+    // 1 秒拟合热身期，避免初始化阶段的零速或零角度扰动拟合。
     constexpr double kFitWarmupSeconds = 1.0;
 
     // 同帧匹配多个待击板时，沿用上游三秒正弦模型优先窗口。
@@ -30,6 +31,7 @@ void RunePredictor::correct(int pending_count, int active_count, rm_utils::Times
         {
             fitter_.push(t_now, rotation_angle);
 
+            // 计算恒速与正弦模型的拟合结果；恒速模型的斜率即为预测角速度。
             auto res_linear = fitter_.fit_linear();
             auto res_sine   = fitter_.fit_sine();
 
