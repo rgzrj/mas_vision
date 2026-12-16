@@ -11,8 +11,14 @@ namespace rm_utils
  */
 class RerunDisplay
 {
-  public:
+public:
+    /**
+     * @brief 按配置启动本地 Viewer、连接远端或写入 RRD，构造时完成输出初始化。
+     * @param config Rerun 的输出和编码参数。写入 RRD 时调用方须预先创建父目录。
+     * @throws std::runtime_error 未配置任何输出，或本地 Viewer 启动失败。
+     */
     explicit RerunDisplay(const DisplayConfig &config);
+
     ~RerunDisplay();
 
     /**

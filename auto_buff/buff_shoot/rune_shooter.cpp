@@ -163,8 +163,9 @@ struct RuneShooter::Impl
             +std::cos(pitch) * std::sin(yaw),
             -std::sin(pitch),
         };
-        target.ff_v = target_point.ff_v;
-        target.ff_a = target_point.ff_a;
+        // [已禁用] 方向前馈：待串口协议扩展并由电控消费后恢复；当前只发 yaw/pitch/should_shoot。
+        // target.ff_v = target_point.ff_v;
+        // target.ff_a = target_point.ff_a;
 
         return Aimed{
             .aim_yaw         = yaw,

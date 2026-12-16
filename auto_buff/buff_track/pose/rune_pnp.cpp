@@ -1,6 +1,7 @@
 #define OPENCV_DISABLE_EIGEN_TENSOR_SUPPORT
 #include "rune_pnp.hpp"
 
+#include "auto_buff/buff_track/rune_geometry.hpp"
 #include "auto_buff/buff_types.hpp"
 
 #include <Eigen/Geometry>

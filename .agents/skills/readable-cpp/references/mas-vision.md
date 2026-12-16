@@ -23,6 +23,14 @@
 
 **默认优先**：沿用各职责独立子目录及 `worker/pipeline` 命名。不按文件数量机械拆分；目录改名需同步 include、目标、入口和测试。`CMakeLists.txt` 的真实链接关系比理想层级图更有约束力。
 
+### 命名和公共接口
+
+- 新增或重构的自有代码默认采用 `snake_case` 命名文件、命名空间、函数和局部变量，私有成员附加 `_`。数学变量允许按通用 Skill 第 6 节保留 `R_`、`T_` 等大小写有含义的前缀，如 `R_camera2world`、`T_camera2world`。类、结构体、枚举、枚举成员和类型模板参数采用 `PascalCase`，具名常量采用 `kPascalCase`。保留外部协议、第三方接口和已有兼容名称，避免无关改名。
+- 公共目标使用 `vision_options`、`rm_display`、`rm_io`。用 `VISION_YAML_TARGET` 适配 yaml-cpp 目标。CMake 的 `VISION_SOURCE_DIR` 指向仓库根目录。只有需要源码资源的目标才定义同名 C++ 宏，独立入口的 `PROJECT_SOURCE_DIR` 可能不同。
+- 保留 `rm_utils/config/yaml_field.hpp`，调用范围限定为 `DisplayConfig`、`record::RecorderConfig`、`apps/record`、`apps/replay`，用于可选字段、可选配置段和旧格式兼容。可选字段缺席返回空值，显式 null、类型错误直接报错。显示配置归 `DisplayConfig`，存储配置归 `record::RecorderConfig`，预览、时限和回放选择由应用解释。
+- `auto_aim`、`auto_buff`、`hardware` 不引入 `yaml_field.hpp`。必填参数直接用 `settings["字段"].as<T>()` 读取，并在所属模块检查单位、有限性和取值范围。确有可选参数时，显式判断字段是否缺失，再进行转换，避免错误类型被默认值掩盖。不为统一读取形式批量迁移其他模块。
+- 通过 `Display::get_instance()` 取得显示入口。`start(DisplayConfig)` 立即创建会话，`start_when_ready(path, output)` 保存配置快照并等待非空布局。禁止恢复可把字符串字面量转为布尔值的启动重载。
+
 ## 2. 入口与调用链
 
 - 实机：[apps/main.cpp](../../../../apps/main.cpp) 创建 Camera、UserSerial、VisionCommand 和两个常驻线程池任务。serial_worker 接收姿态/模式并发送控制包；串口任务独占写入 PosePool；vision_worker 只读姿态池，取帧并调度 ArmorPipeline、BuffPipeline。主线程处理 SDL 事件与退出。驱动及 SDK 可能另有线程，不能把“两个应用任务”说成“全进程仅两个线程”。
@@ -35,7 +43,7 @@
 **必须保持，除非任务明确调整这些行为**：
 
 - 使用串口已有 `VisionMode` 与 `VisionState{mode, epoch}`；避免恢复重复的 VisionTask。算法内部 RuneMode 有不同领域语义，可保留。
-- 0/1 为自瞄，2/3 为小符，4/5 为大符。当前调度中 0/2/4 沿用对应 YAML 颜色，1/3/5 选择蓝色；接裁判系统时 YAML 设 red。颜色策略由调度应用，检测器不自行读取串口模式。
+- 0/1 为自瞄，2/3 为小符，4/5 为大符。当前调度中 0/2/4 沿用对应 YAML 颜色，1/3/5 选择蓝色；接裁判系统时 YAML 设 red。颜色策略由调度应用，检测器负责过滤并应用颜色；跟踪层不保存或判断颜色，只消费已按当前 mode 过滤好的二维观测，换色由调度层重置跟踪模型。
 - 模式版本由串口接收/重连路径产生，VisionCommand 保存同步后的验收与发送快照。视觉结果必须携带提交时的版本；不要给检测器再加可独立修改的模式来源。
 - VisionCommand 的模式更新、结果验收、截止时间和发送快照共用一把锁。旧版本结果不能覆盖或撤销当前指令；当前版本失效、无姿态、无目标或无解时撤销有效标志与开火建议，保留最后目标角度，不能替换成全零包。
 - 原图、曝光时间、提交模式/颜色和异步输出始终对应同一帧。切到自瞄后仍调用 BuffPipeline::poll 收取旧打符请求，再按版本丢弃，不能把占用旧图的请求长期留槽。
@@ -76,6 +84,8 @@
 - OpenCV 线程数在进程入口统一设定，检测器构造和模式切换不互相覆盖；OpenVINO 推理线程单独配置。运行日志用统一 MasLog，日志启动先于算法、收尾晚于生产者；CLI 帮助文本按自身用途处理。
 
 ## 7. 构建与验证入口
+
+标准 C++ 回归用 `tests/CMakeLists.txt` 的 `vision_add_test`，需要源码根目录宏时传 `WITH_SOURCE_DIR`。选 `unit` 或 `integration`，固定回归加 `regression`，按实际依赖附加 `hardware` 或 `display`。仅真实基准使用 `performance`。特殊命令可以单独注册。可通过 `ctest --preset dev -N` 查清单，再用 `-L unit` 或 `-LE "hardware|display"` 筛选。过滤测试不能移除配置及链接阶段的 SDK 依赖。
 
 **当前事实**：`cmake/ProjectOptions.cmake` 声明 Linux、项目自有目标 C++23，GNU 编译器最低 13；顶层 CMake 最低 3.22，基础 OpenCV 最低 4.5。尊重现有标准，不因通用 Skill 默认 C++20 而降级。第三方目标沿用自己的设置。
 

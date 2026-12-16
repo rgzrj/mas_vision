@@ -121,8 +121,8 @@ void check_pipeline(const fs::path &root)
                              "handeye_calibration:\n  R_camera2gimbal: [0,0,1,-1,0,0,0,-1,0]\n"
                              "  t_camera2gimbal: [0.1,0.02,0.03]\n  R_gimbal2imubody: [0,1,0,-1,0,0,0,0,1]\n";
     const auto config = root / "pipeline_buff.yaml";
-    std::ofstream(config)
-        << "auto_buff: {detect: {backend: traditional, common: {color: red}, traditional: {}}, track: {}, shoot: {}}\n";
+    std::ofstream(config) << "auto_buff: {detect: {backend: traditional, common: {color: red}, traditional: {}}, "
+                             "track: {lost_timeout_s: 1.5, prediction_seconds: 0.1}, shoot: {}}\n";
     app::BuffModules modules(config);
     auto replacement = std::make_unique<FrameDetector>();
     auto &detector   = *replacement;
@@ -211,8 +211,8 @@ void check_mode_colors(const fs::path &root)
         for (auto delta : {cv::Point(0, -70), cv::Point(-70, 0), cv::Point(0, 70), cv::Point(70, 0)})
             cv::line(image, center, center + delta, color, 5, cv::LINE_AA);
     }
-    record::PairedRecorder recorder({.output_directory = root / "mode_colors", .fps = 50,
-                                     .storage = record::Storage::Images, .queue_size = 16});
+    record::PairedRecorder recorder(
+        {.output_directory = root / "mode_colors", .fps = 50, .storage = record::Storage::Images, .queue_size = 16});
     const auto recording = recorder.directory();
     const int modes[]    = {4, 2, 3, 5, 4, 2, 5, 2, 0, 2, 1, 2};
     for (int i = 0; i < 12; ++i)
@@ -232,6 +232,8 @@ void check_mode_colors(const fs::path &root)
         buff["auto_buff"]["detect"]["backend"]         = "traditional";
         buff["auto_buff"]["detect"]["traditional"]     = YAML::Node(YAML::NodeType::Map);
         buff["auto_buff"]["detect"]["common"]["color"] = initial;
+        buff["auto_buff"]["track"]["lost_timeout_s"]     = 1.5;
+        buff["auto_buff"]["track"]["prediction_seconds"] = 0.1;
         buff["auto_buff"]["track"]["debug"]            = false;
         buff["auto_buff"]["shoot"]["debug"]            = false;
         std::ofstream(root / "mode_buff.yaml") << buff;
@@ -257,13 +259,64 @@ void check_mode_colors(const fs::path &root)
     }
 }
 
+void check_playback_options()
+{
+    tests::TemporaryDirectory temporary;
+    const auto path = temporary.path / "playback.yaml";
+    // 用不存在的媒体区分参数校验失败和后续打开文件失败。
+    for (bool legacy : {false, true})
+    {
+        const std::string section = legacy ? "replay" : "playback";
+        for (const auto *key : {"speed", "display"})
+        {
+            YAML::Node config;
+            if (legacy)
+            {
+                config["replay"]["media"]      = "missing.avi";
+                config["replay"]["frames_csv"] = "missing.csv";
+                config["replay"]["output_dir"] = "out";
+            }
+            else
+            {
+                config["input"]["type"]       = "media";
+                config["input"]["path"]       = "missing.avi";
+                config["output"]["directory"] = "out";
+            }
+            config[section][key] = "invalid";
+            std::ofstream(path) << config;
+            try
+            {
+                app::run_replay(path);
+            }
+            catch (const std::runtime_error &error)
+            {
+                const std::string message = error.what();
+                require(message.find("playback.yaml") != std::string::npos &&
+                            message.find(section + "." + key) != std::string::npos,
+                        "Playback error omitted the file or field");
+                require(!fs::exists(temporary.path / "out"), "Bad playback options created a session");
+                continue;
+            }
+            throw std::runtime_error("Invalid playback option was accepted");
+        }
+    }
+}
+
 void check_media()
 {
     // 使用独立临时目录验证录制、视频回读和配置相对路径。
     tests::TemporaryDirectory directory;
     const auto temporary = directory.path;
     cv::Mat blank(540, 960, CV_8UC3, cv::Scalar(0));
-    tool::MediaRecorder recorder(temporary / tool::from_utf8("完整视频"), 25, true, true);
+    tool::MediaRecorder image(temporary / "single", 0, {.save_raw = true, .save_timestamps = false});
+    image.write({blank, 0, 0}, blank);
+    image.close();
+    require(fs::is_regular_file(image.directory() / "raw.png") && !fs::exists(image.directory() / "annotated.png") &&
+                !fs::exists(image.directory() / "timestamps.csv"),
+            "Single-image output ignored named options");
+
+    tool::MediaRecorder recorder(temporary / tool::from_utf8("完整视频"), 25,
+                                 {.save_raw = true, .save_annotated = true});
     const auto session_name = tool::utf8(recorder.directory().filename());
     require(session_name.size() >= 15 && session_name[2] == '.' && session_name[5] == '.' && session_name[8] == '_' &&
                 std::ranges::all_of(session_name.substr(9, 6), [](char c) { return c >= '0' && c <= '9'; }),
@@ -290,7 +343,8 @@ void check_media()
     require(count == 4, "Recording skipped frames");
     cv::VideoCapture raw(tool::utf8(recorder.raw_path()));
     require(raw.isOpened() && int(raw.get(cv::CAP_PROP_FRAME_COUNT)) == 4, "Raw recording failed");
-    tool::MediaRecorder avi(temporary / "mjpeg_compat", 25, false, true, "avi");
+    tool::MediaRecorder avi(temporary / "mjpeg_compat", 25,
+                            {.save_annotated = true, .format = tool::MediaRecorder::Format::Avi});
     for (int i = 0; i < 4; ++i)
         avi.write({blank, i, i / 25.}, blank);
     avi.close();
@@ -324,6 +378,7 @@ int main()
         check_mode_color_policy();
         check_pipeline(root);
         check_mode_colors(root);
+        check_playback_options();
         check_media();
         const auto images = session(root / "image_sessions", record::Storage::Images);
         const auto video  = session(root / "video_sessions", record::Storage::Video);
@@ -341,8 +396,10 @@ int main()
         must_fail([&] { tool::read_metadata(legacy); }, "Repeated exposure timestamp accepted");
 
         {
-            record::PairedRecorder failed({.output_directory = root / "failed_session", .fps = 80,
-                                           .storage = record::Storage::Images, .queue_size = 2});
+            record::PairedRecorder failed({.output_directory = root / "failed_session",
+                                           .fps              = 80,
+                                           .storage          = record::Storage::Images,
+                                           .queue_size       = 2});
             failed.push(tool::RecordedFrame{}); // 编码失败必须传回入口，不能留下 complete=true。
             must_fail([&] { failed.close(); }, "Background write failure was swallowed");
             require(!YAML::LoadFile((failed.directory() / "recording_summary.yaml").string())["complete"].as<bool>(),
@@ -381,8 +438,9 @@ int main()
                "distort_coeffs: [0,0,0,0,0]}\nhandeye_calibration:\n"
                "  R_camera2gimbal: [1,0,0,0,1,0,0,0,1]\n  t_camera2gimbal: [0,0,0]\n"
                "  R_gimbal2imubody: [1,0,0,0,1,0,0,0,1]\n";
-        std::ofstream(root / "buff.yaml") << "auto_buff:\n  detect: {backend: traditional, common: {color: red}, traditional: {}}\n"
-                                             "  track: {}\n  shoot: {debug: false}\n";
+        std::ofstream(root / "buff.yaml")
+            << "auto_buff:\n  detect: {backend: traditional, common: {color: red}, traditional: {}}\n"
+               "  track: {lost_timeout_s: 1.5, prediction_seconds: 0.1}\n  shoot: {debug: false}\n";
         std::ofstream(root / "serial_config.yaml") << "port: test\n";
         const auto parameters = YAML::LoadFile((root / "buff.yaml").string());
         fs::create_directory(root / "snapshot");
@@ -469,6 +527,7 @@ int main()
             config["replay"]["frames_csv"] = tool::utf8(images / "frames.csv");
             config["replay"]["buff_yaml"]  = "missing_model_and_config.yaml";
             config["replay"]["output_dir"] = "check_must_not_create_output";
+            config["replay"]["speed"]      = "ignored_by_pair_check";
             const auto path                = root / "check.yaml";
             std::ofstream(path) << config;
             g_shutdown = true;

@@ -82,7 +82,6 @@ std::vector<PoseDetection> decode_pose_output(std::span<const float> data, std::
             const auto p     = pose.points[k];
             const auto score = value(5 + 3 * k);
 
-            pose.point_scores[k] = score;
             pose.valid[k] = std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(score) &&
                             score >= point_confidence && p.x >= 0 && p.y >= 0 && p.x < size.width && p.y < size.height;
         }
@@ -174,8 +173,7 @@ BuffDetector::Detection make_pose_detection(const std::vector<PoseDetection> &po
         if (!center_valid)
             board.center = region_center(pose); // 只作为精修搜索初值。
 
-        board.radius       = std::min(bounds.width, bounds.height) / 2;
-        board.ellipse_axes = bounds.size();
+        board.radius = std::min(bounds.width, bounds.height) / 2;
 
         for (std::size_t i = 0; i < PoseDetection::leaf_indices.size(); ++i)
             if (pose.valid[PoseDetection::leaf_indices[i]])

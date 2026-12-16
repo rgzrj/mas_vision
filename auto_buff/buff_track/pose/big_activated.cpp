@@ -1,5 +1,6 @@
 #include "big_activated.hpp"
 
+#include "auto_buff/buff_track/rune_geometry.hpp"
 #include "rune_pose.hpp"
 #include "szu_light_arm_model.hpp"
 #include <Eigen/Geometry>

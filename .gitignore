@@ -2,6 +2,7 @@
 /.cache/
 /build*/
 /output/
+/environment/vendor/
 /tests/data/
 /tests/output/
 /tests/results/

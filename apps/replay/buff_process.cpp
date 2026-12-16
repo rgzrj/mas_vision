@@ -17,6 +17,11 @@ auto_buff::TrackResult process_buff_frame(BuffModules &modules, const BuffFrame 
     {
         if (frame.color != "red" && frame.color != "blue")
             throw std::invalid_argument("Replay color must be red or blue");
+        if (modules.applied_color != frame.color)
+        {
+            modules.reset();
+            modules.applied_color = frame.color;
+        }
         modules.detector->BuffDetector_Set_Color(frame.color == "blue" ? auto_buff::EnemyColor::BLUE
                                                                        : auto_buff::EnemyColor::RED);
     }

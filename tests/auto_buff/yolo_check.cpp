@@ -155,7 +155,6 @@ void check_yolo(bool run_model)
     }
     PoseDetection raw_pose;
     raw_pose.valid.fill(true);
-    raw_pose.point_scores.fill(.95);
     raw_pose.points[2] = {40, 240};
     for (int k = 0; k < 4; ++k)
         raw_pose.points[std::array{0, 1, 4, 3}[k]] = true_tips[k];
@@ -253,8 +252,7 @@ void check_yolo(bool run_model)
                     : recovered_center && !fallback.features_valid && cv::norm(fallback.center - true_center) < 1.8,
                 "Partial refinement confused an ellipse with a center measured from real axes");
     }
-    raw_pose.valid[0]        = false;
-    raw_pose.point_scores[0] = .1;
+    raw_pose.valid[0] = false;
     require(make_pose_detection({raw_pose}, pattern, false, yolo_timing).observation.boards.empty(),
             "A low-score raw endpoint became usable without pixel evidence");
     const auto pixel_full = make_pose_detection({raw_pose}, pattern, true, yolo_timing);

@@ -1,8 +1,11 @@
 #include "rune_pose.hpp"
-#include "rune_projection.hpp"
+
+#include "auto_buff/buff_track/pose/rune_pnp.hpp"
+#include "auto_buff/buff_track/rune_geometry.hpp"
+#include "auto_buff/buff_track/rune_projection.hpp"
 #include "rm_utils/algorithm/math_tools.hpp"
 #include "rm_utils/algorithm/reprojection.hpp"
-#include "auto_buff/buff_track/pose/rune_pnp.hpp"
+
 #include <Eigen/Geometry>
 #include <algorithm>
 #include <cmath>
@@ -17,10 +20,10 @@ namespace
 // 单次初始化的临时求解器；候选遍历结束后不保留几何求解状态。
 struct PoseSolver
 {
-    using StateVector = RuneStateVector;
-    using Observable  = RuneObservable;
     const RuneConfig &config;
-    Observable observable;
+    const cv::Mat &camera_matrix;            // 原图尺度下的 3x3 相机内参矩阵（CV_64F）。
+    const cv::Mat &distort_coeffs;           // 1x5 相机畸变系数矩阵（CV_64F）。
+    const Eigen::Isometry3d &T_camera2world; // OpenCV 相机系（X 右、Y 下、Z 前）到世界系的刚体变换（单位米）。
 
     // 一个 R × 种子板组合的空间解与误差；最终选择同时参考其他待击板的布局支持。
     struct InitCandidate
@@ -65,7 +68,7 @@ struct PoseSolver
 
         // 计算五点的重投影误差平方和与最大误差，避免只信任 PnP 成功标志。
         const auto projected_points =
-            rm_utils::util::reproject_points(camera_points, observable.camera_matrix, observable.distort_coeffs);
+            rm_utils::util::reproject_points(camera_points, camera_matrix, distort_coeffs);
         if (projected_points.size() != image_points.size())
             return std::nullopt;
 
@@ -83,35 +86,29 @@ struct PoseSolver
     }
 
     // 将解降为当前模型的中心、符面偏航和转角，验证种子板心并统计其他待击板的支持。
-    // 后续 EKF 采用相同投影模型，故初始化不能只满足一个任意六自由度 PnP 解。
+    // 后续 EKF 采用同一套几何投影，故初始化不能只满足一个任意六自由度 PnP 解。
     auto evaluate_reduced_layout(const RuneIcon &icon, const RuneBullseye &seed,
                                  std::span<const RuneBullseye> other_inactive_bullseyes,
                                  const Eigen::Vector3d &center_in_world, double face_yaw_in_world,
                                  double rotation_angle) const -> std::optional<InitLayoutScore>
     {
-        auto simulated    = observable;
-        StateVector state = StateVector::Zero();
-        state[kX]         = center_in_world.x();
-        state[kY]         = center_in_world.y();
-        state[kZ]         = center_in_world.z();
-        state[kA]         = rotation_angle;
-        state[kPsi]       = face_yaw_in_world;
-        simulated.update(state);
+        const auto projection = project_rune_geometry(center_in_world, face_yaw_in_world, rotation_angle,
+                                                      camera_matrix, distort_coeffs, T_camera2world);
 
         constexpr auto kSeedBlade = 1;
-        if (!simulated.visible[Observable::kFeatureIcon])
+        if (!projection.visible[RuneProjection::kFeatureIcon])
             return std::nullopt;
-        if (!simulated.visible[kSeedBlade])
+        if (!projection.visible[kSeedBlade])
             return std::nullopt;
 
         const auto gate2 = config.init_center_gate * config.init_center_gate;
 
         auto score                  = InitLayoutScore{};
         const auto icon_observation = Eigen::Vector2d{icon.center.x, icon.center.y};
-        score.icon_error = (icon_observation - simulated.points_in_image[Observable::kFeatureIcon]).squaredNorm();
+        score.icon_error = (icon_observation - projection.points_in_image[RuneProjection::kFeatureIcon]).squaredNorm();
 
         const auto seed_observation = Eigen::Vector2d{seed.center.x, seed.center.y};
-        score.seed_center_error     = (seed_observation - simulated.points_in_image[kSeedBlade]).squaredNorm();
+        score.seed_center_error     = (seed_observation - projection.points_in_image[kSeedBlade]).squaredNorm();
         if (score.seed_center_error > gate2)
             return std::nullopt;
 
@@ -123,7 +120,7 @@ struct PoseSolver
         }
 
         constexpr auto kBladeBegin = 2;
-        constexpr auto kBladeEnd   = Observable::kFeatureCount;
+        constexpr auto kBladeEnd   = RuneProjection::kFeatureCount;
 
         auto total_sse = 0.0;
         auto inliers   = 0;
@@ -133,9 +130,9 @@ struct PoseSolver
             auto best_err2         = std::numeric_limits<double>::max();
             for (int blade = kBladeBegin; blade < kBladeEnd; ++blade)
             {
-                if (!simulated.visible[blade])
+                if (!projection.visible[blade])
                     continue;
-                best_err2 = std::min(best_err2, (observation - simulated.points_in_image[blade]).squaredNorm());
+                best_err2 = std::min(best_err2, (observation - projection.points_in_image[blade]).squaredNorm());
             }
             if (best_err2 > gate2)
                 continue;
@@ -158,7 +155,7 @@ struct PoseSolver
         if (!image_points)
             return std::nullopt;
         auto pnp = SingleRunePnpSolution{};
-        if (!pnp.solve(*image_points, observable.camera_matrix, observable.distort_coeffs))
+        if (!pnp.solve(*image_points, camera_matrix, distort_coeffs))
             return std::nullopt;
 
         const auto xyz_in_camera = pnp.result.xyz_in_camera;
@@ -174,8 +171,8 @@ struct PoseSolver
         if (seed_error->second > config.init_seed_max_error)
             return std::nullopt;
 
-        const auto q_camera2world = Eigen::Quaterniond(observable.T_camera2world.rotation());
-        const auto t_camera2world = Eigen::Vector3d(observable.T_camera2world.translation());
+        const auto q_camera2world = Eigen::Quaterniond(T_camera2world.rotation());
+        const auto t_camera2world = Eigen::Vector3d(T_camera2world.translation());
 
         auto candidate          = InitCandidate{};
         const auto R_rune2world = (q_camera2world * q_rune2camera).normalized().toRotationMatrix();
@@ -311,19 +308,19 @@ struct PoseSolver
 
 /**
  * @brief 由相机内参、畸变、相机位姿和符板布局求解符面世界系位姿。
- * @param config 符板配置参数。
- * @param camera_matrix 相机内参矩阵，3x3，CV_64F。
- * @param distort_coeffs 相机畸变系数，1x5，CV_64F。
- * @param T_camera2world 相机在世界系的位姿变换。
- * @param icons 当前帧检测到的 R 标识。
- * @param bullseyes 当前帧检测到的符板圆环。
+ * @param config         符板配置参数。
+ * @param camera_matrix  原图尺度下的 3x3 相机内参矩阵（CV_64F）。
+ * @param distort_coeffs 1x5 相机畸变系数矩阵（CV_64F）。
+ * @param T_camera2world OpenCV 相机系（X 右、Y 下、Z 前）到世界系的刚体变换（旋转 + 平移，单位米）。
+ * @param icons          当前帧检测到的 R 标识。
+ * @param bullseyes      当前帧检测到的符板圆环。
  * @return 成功时返回符面世界系位姿，否则为空。
  */
 auto solve_rune_pose(const RuneConfig &config, const cv::Mat &camera_matrix, const cv::Mat &distort_coeffs,
                      const Eigen::Isometry3d &T_camera2world, std::span<const RuneIcon> icons,
                      std::span<const RuneBullseye> bullseyes) -> std::optional<RunePose>
 {
-    auto solver = PoseSolver{config, {camera_matrix, distort_coeffs, T_camera2world}};
+    auto solver = PoseSolver{config, camera_matrix, distort_coeffs, T_camera2world};
     return solver.solve(icons, bullseyes);
 }
 

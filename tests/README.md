@@ -9,13 +9,30 @@
 | hardware/ | 包布局、CRC、姿态插值、串口状态、相机工厂和最新帧单槽 |
 | runtime/ | 单视觉调度、旧在途请求收取、模式切换、指令与帧有效期和进程级 OpenCV 线程设置 |
 | rm_utils/display/ | 显示生命周期、图元、事件、RRD 曲线清理与读回 |
-| rm_utils/io/ | 帧元数据格式与错误输入 |
+| rm_utils/io/ | 录制参数、失败时的目录检查、时间表刷新与 Linux 写入失败、帧元数据格式与错误输入 |
 | rm_utils/plotter_test.cpp | UDP 数据发送与错误恢复 |
 | apps/ | 录制/配对读取、回放和播放控制的集成行为 |
 | third_party/ | 项目 mas_log 封装的过滤、初始化、并发和退出收尾 |
 | cmake/ | SDK 查找规则；Python 可用时登记为 openvino_discovery_test |
 | common/ | 断言、临时目录、合成观测和内存串口替代实现 |
 | data/ | 固定图片与输入素材 |
+
+## 测试分类
+
+测试文件仍按被测模块归档。标准 C++ 测试通过 `vision_add_test` 声明源文件、依赖和标签，默认超时 60 秒。需要源码根目录时加 `WITH_SOURCE_DIR`。特殊命令、返回码和超时在对应测试旁声明。
+
+| 标签 | 筛选含义 |
+|---|---|
+| `unit` | 单一契约的独立检查 |
+| `integration` | 多个模块、SDK 或应用入口配合 |
+| `regression` | 固定输入或可复现的行为断言 |
+| `hardware` | 执行依赖真实设备，内存替身不计入 |
+| `display` | 涉及 SDL 或 Rerun 后端，包括虚拟窗口和文件录制 |
+| `performance` | 为独立性能基准保留，普通功能测试不标记 |
+
+`ctest --preset dev -N -L unit` 仅列出单元测试。去掉 `-N` 执行。仅过滤执行阶段时，配置和编译依然需要相应依赖。可选的 GPU 子检查不影响 CPU 测试的归类。
+
+## 构建与运行
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON

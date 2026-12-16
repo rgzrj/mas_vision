@@ -43,7 +43,7 @@ void write_image(const std::filesystem::path &path, const cv::Mat &image)
 MediaReader::MediaReader(const std::filesystem::path &path, const std::string &type) : is_image_(type == "image")
 {
     if (type != "image" && type != "video")
-        throw std::runtime_error("input.type must be image or video");
+        throw std::runtime_error("input.media_type must be image or video");
     if (!std::filesystem::is_regular_file(path))
         throw std::runtime_error("Input file does not exist: " + utf8(path));
     if (is_image_)

@@ -52,13 +52,13 @@ int main(int argc, char **argv)
         tests::TemporaryDirectory temporary;
         const auto output = argc > 1 ? tests::argument_path(argv[1]) : temporary.path;
         std::filesystem::create_directories(output);
-        auto &display = rm_utils::Display::get_instance();
+        auto &display   = rm_utils::Display::get_instance();
         const auto file = output / "sdl_must_not_record.rrd";
         display.start({.backend = rm_utils::DisplayBackend::Sdl, .recording = file, .address = "unused"});
         require(!display.values_enabled() && !display.image_due() && !std::filesystem::exists(file),
                 "SDL initialized Rerun, recorded a file or drew before set_time");
-        require(display.image_due(0, std::nullopt) && !display.image_due(.001, 0.) &&
-                    !display.image_due(.02, 0.) && display.image_due(.04, 0.) && display.image_due(0, 1.),
+        require(display.image_due(0, std::nullopt) && !display.image_due(.001, 0.) && !display.image_due(.02, 0.) &&
+                    display.image_due(.04, 0.) && display.image_due(0, 1.),
                 "SDL image submission is not sampled at 30Hz or cannot rewind");
         display.layout({{"detect", 128}, {"track", 320}, {"shoot", 288}});
         cv::Mat detect(240, 320, CV_8UC3, cv::Scalar(10, 20, 30));

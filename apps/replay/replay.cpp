@@ -1,6 +1,7 @@
 #include "replay.hpp"
 #include "armor_process.hpp"
 #include "buff_process.hpp"
+#include "rm_utils/config/yaml_field.hpp"
 #include "rm_utils/io/paired_player.hpp"
 #include "rm_utils/io/media_recorder.hpp"
 #include "rm_utils/io/playback_control.hpp"
@@ -84,30 +85,48 @@ try
     const auto pipeline = config["pipeline"].as<std::string>("buff");
     if (pipeline != "armor" && pipeline != "buff")
         throw std::runtime_error("pipeline must be armor or buff");
+
     const auto resolve = [&](const std::string &p)
     { return std::filesystem::absolute(path.parent_path() / tool::from_utf8(p)); };
-    // 普通回放先打开会话日志，再加载媒体和算法；配对检查仍不创建输出目录。
+
+    using rm_utils::yaml_field;
+    const auto type   = legacy ? "paired" : yaml_field<std::string>(settings, "type", path, "input").value_or("paired");
+    const bool paired = type == "paired";
+    if (!paired && type != "media")
+        throw std::runtime_error(path.string() + ": input.type must be paired or media");
+
+    // 配对检查只读取输入，跳过播放选项和输出目录。旧格式将这些选项放在 replay 节点。
+    double speed = 1.0;
+    bool show    = true;
     std::filesystem::path output;
     if (!check_only)
     {
-        const auto output_settings = legacy ? settings : config["output"];
-        output = tool::create_session_directory(
-            resolve(output_settings[legacy ? "output_dir" : "directory"].as<std::string>("../output/replay")));
+        const auto playback = legacy ? settings : config["playback"];
+        const char *section = legacy ? "replay" : "playback";
+
+        speed = yaml_field<double>(playback, "speed", path, section).value_or(speed);
+        if (!std::isfinite(speed) || speed < 0)
+            throw std::runtime_error(path.string() + ": " + section + ".speed must be finite and nonnegative");
+        show = yaml_field<bool>(playback, "display", path, section).value_or(show);
+
+        const auto directory = legacy ? yaml_field<std::string>(settings, "output_dir", path, "replay")
+                                      : yaml_field<std::string>(config["output"], "directory", path, "output");
+        output               = tool::create_session_directory(resolve(directory.value_or("../output/replay")));
         third_party::MasLog::init(tool::utf8(output / "app.log"));
         MAS_LOG_INFO("Replay config: {}", tool::utf8(path));
     }
 
-    const bool paired = legacy || settings["type"].as<std::string>("paired") == "paired";
-    if (!paired && settings["type"].as<std::string>() != "media")
-        throw std::runtime_error("input.type must be paired or media");
     std::unique_ptr<replay::Player> player;
     std::unique_ptr<tool::MediaReader> reader;
     if (paired)
         player = std::make_unique<replay::Player>(resolve(settings[legacy ? "media" : "path"].as<std::string>()),
                                                   resolve(settings["frames_csv"].as<std::string>()));
     else
-        reader = std::make_unique<tool::MediaReader>(resolve(settings["path"].as<std::string>()),
-                                                     settings["media_type"].as<std::string>("video"));
+    {
+        const auto media_type = yaml_field<std::string>(settings, "media_type", path, "input").value_or("video");
+        reader = std::make_unique<tool::MediaReader>(resolve(settings["path"].as<std::string>()), media_type);
+    }
+
     const auto next = [&](tool::RecordedFrame &frame)
     {
         if (player)
@@ -153,10 +172,6 @@ try
         armor = std::make_unique<ArmorModules>(algorithm_path);
     else
         buff = std::make_unique<BuffModules>(algorithm_path);
-    const double speed = legacy ? settings["speed"].as<double>(1) : config["playback"]["speed"].as<double>(1);
-    if (!std::isfinite(speed) || speed < 0)
-        throw std::runtime_error("Playback speed must be finite and nonnegative");
-    const bool show       = legacy ? settings["display"].as<bool>(true) : config["playback"]["display"].as<bool>(true);
     auto &display = rm_utils::Display::get_instance();
     if (!show && armor)
     {

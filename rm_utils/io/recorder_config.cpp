@@ -21,7 +21,7 @@ RecorderConfig RecorderConfig::from_yaml(const YAML::Node &settings, const std::
 {
     RecorderConfig config;
     using rm_utils::yaml_field;
-    config.fps = yaml_field<double>(settings, "fps", path, "recording").value_or(config.fps);
+    config.fps        = yaml_field<double>(settings, "fps", path, "recording").value_or(config.fps);
     config.queue_size = yaml_field<int>(settings, "queue_size", path, "recording").value_or(config.queue_size);
     if (const auto directory = yaml_field<std::string>(settings, "output_dir", path, "recording"))
         config.output_directory = tool::from_utf8(*directory);
@@ -40,7 +40,8 @@ RecorderConfig RecorderConfig::from_yaml(const YAML::Node &settings, const std::
     {
         throw std::runtime_error(path.string() + ": " + error.what());
     }
-    config.output_directory = std::filesystem::absolute(path.parent_path() / config.output_directory).lexically_normal();
+    config.output_directory =
+        std::filesystem::absolute(path.parent_path() / config.output_directory).lexically_normal();
     return config;
 }
 

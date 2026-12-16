@@ -5,7 +5,8 @@
 #include <algorithm>
 #include <chrono>
 
-namespace record {
+namespace record
+{
 
 namespace
 {
@@ -13,7 +14,10 @@ tool::MediaRecorder make_output(const RecorderConfig &config)
 {
     // 直接构造的配置也须在 MediaRecorder 创建目录之前通过校验。
     config.validate();
-    return tool::MediaRecorder(config.output_directory, config.fps, config.storage == Storage::Video, false, "avi", false);
+    return tool::MediaRecorder(config.output_directory, config.fps,
+                               {.save_raw        = config.storage == Storage::Video,
+                                .format          = tool::MediaRecorder::Format::Avi,
+                                .save_timestamps = false});
 }
 } // namespace
 
@@ -64,8 +68,10 @@ void PairedRecorder::push(const tool::RecordedFrame &frame)
         error_ = std::make_exception_ptr(std::runtime_error("Recording queue full; accepted frames will be drained"));
         std::rethrow_exception(error_);
     }
-    copy.index = accepted_++;
+
+    copy.index = accepted_;
     queue_.push_back(std::move(copy));
+    ++accepted_; // 入队可能分配内存，成功后再消耗序号。
     peak_queue_ = std::max(peak_queue_, queue_.size());
     ready_.notify_one();
 }

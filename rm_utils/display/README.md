@@ -4,6 +4,7 @@
 
 | 文件 | 职责 |
 |---|---|
+| `display_config.hpp/.cpp` | 强类型后端与编码设置、YAML 校验、录制路径解析 |
 | `display.hpp/.cpp` | 公共图元、会话、布局切换、图像采样和后端分派 |
 | `sdl/sdl_display.hpp/.cpp` | 最新帧任务、独立窗口、事件、纹理和文字缓存 |
 | `rerun/rerun_display.hpp/.cpp` | Viewer、底图、图元、HUD、曲线和 RRD |
@@ -11,29 +12,33 @@
 
 ## 启动与关闭
 
-实机调用 `start(config_path, output)` 只保存配置。领域 Debug 按 YAML 开关注册布局，router 选择领域，主线程 `poll()` 看到非空布局后才初始化选定后端。全关 debug 时不创建 SDL、Viewer 或 RRD 会话。
+显示入口为 `rm_utils::Display::get_instance()`。主线程根据需要选择启动时机。
 
-回放、采集可调用 `start(settings, config_path, output)` 立即创建会话。两个后端整局互斥：SDL 不构造 Rerun 对象，Rerun 不创建 SDL 窗口。
+- `start_when_ready(config_path, output)` 读取并保存文件快照，主线程 `poll()` 看到非空布局后才解析显示参数和创建后端。全关 debug 时不会启动窗口、Viewer 或录制。
+- `start(config)` 立即创建指定会话。配置对象默认为 SDL，调用 `DisplayConfig::from_yaml(settings, path, output)` 可以从所属文件的 `display` 节点读取参数。SDL 忽略 Rerun 专用字段，显式填写的非法后端或启用项报错。
+- Rerun 相对录制路径以提供节点的文件为基准。未指定录制路径且提供输出目录时使用该目录下的 `debug.rrd`。解析配置不会创建目录。
 
-`start/poll/shutdown` 由主线程调用。退出时先停止算法提交者并等待任务结束，再关闭显示。关闭单个 SDL 窗口不停止业务，也不会被后续帧重新打开；Viewer 暂停仅影响观看。
+同一时间只允许一个活动或等待中的会话。退出时先停止提交者，再由主线程调用 `shutdown()`。关闭单个 SDL 窗口不停止其他窗口。
 
 ## 一帧提交
 
-算法线程持有 `frame_mutex()` 后依次调用：
+调用方用局部对象保持帧的作用域，在作用域内查询采样状态并提交图元。
 
-```text
-set_time(曝光/媒体时间)
-    → image_due()：决定是否整理图像和图元
-    → values_enabled()：决定是否整理曲线
-    → 提交图像、图元、数值
-    → end_frame()
+```cpp
+const auto frame = display.begin_frame(timestamp);
+if (display.image_due())
+    display.display_add("preview", image);
 ```
+
+传入 NaN 或无穷大时，`begin_frame()` 抛出 `std::invalid_argument`，本次不绘制，上一有效帧的采样时间保持不变。
+
+作用域正常结束时整组提交 SDL 图像，异常退出时丢弃当前 SDL 暂存帧。数值提交可以单独查询 `values_enabled()`。
 
 图像采样不影响算法、采集、串口或处理 FPS。SDL 上限 30 Hz，Rerun 图像上限 60 Hz；数值曲线仍逐算法帧记录。SDL 回放暂停后的单步绕过采样，显示刚处理的帧。
 
 SDL 提交只保留只读 `cv::Mat` 引用和按值图元，不缩放、不叠图。同一帧可由多个窗口共享底图。提交者不得覆盖仍由显示持有的存储；海康相机池通过引用计数避免复用。
 
-`end_frame()` 整组发布最新帧，覆盖尚未显示的旧任务。主线程取走任务后释放锁，再上传纹理和绘制。
+新提交的帧覆盖尚未显示的旧任务。主线程取走任务后释放锁，再上传纹理和绘制。
 
 ## SDL
 

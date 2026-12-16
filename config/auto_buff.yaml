@@ -17,6 +17,7 @@ auto_buff:
       nms_distance: 30       # 同组符板中心的去重距离，原图像素；不是 IoU。
       feature_points: rmcs_pixels # none 使用原始四点求板心；rmcs_pixels 在局部 ROI 精修。
   track:
+    # 仅暴露丢失重置门限与未来投影时长；EKF 噪声/关联/初始化门限固定用 RuneConfig 默认值，不在此配置。
     debug: true                     # 向调试后端提交跟踪投影、角度和速度曲线。
     lost_timeout_s: 1.5
     prediction_seconds: 0.1

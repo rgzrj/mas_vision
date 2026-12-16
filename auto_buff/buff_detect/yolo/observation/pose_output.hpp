@@ -23,7 +23,6 @@ struct PoseDetection
     double score = 0.0;
     std::array<cv::Point2d, 5> points{};
     std::array<bool, 5> valid{};
-    std::array<double, 5> point_scores{};
 };
 
 // 不同状态的四点对应不同结构：待击板端部、小符圆环或大符灯臂。

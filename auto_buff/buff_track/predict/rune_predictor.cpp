@@ -1,5 +1,6 @@
 #include "rune_predictor.hpp"
-#include "auto_buff/buff_track/pose/rune_projection.hpp"
+
+#include "auto_buff/buff_track/rune_projection.hpp"
 
 #include <cmath>
 
@@ -62,24 +63,27 @@ void RunePredictor::correct(int pending_count, int active_count, rm_utils::Times
 }
 
 auto predict_rune_features(const RuneState &state, double seconds, const cv::Mat &camera_matrix,
-                           const cv::Mat &distort_coeffs, const Eigen::Isometry3d &transform)
-    -> std::vector<RuneAssociation::Tracked>
+                           const cv::Mat &distort_coeffs, const Eigen::Isometry3d &T_camera2world)
+    -> std::vector<RuneFeature>
 {
     // 修改状态副本，不能影响 tracker 正在使用的当前状态。
     auto future = state;
     future.transition(seconds);
 
-    RuneStateVector values;
-    values << future.x, future.y, future.z, future.rotation_speed, future.rotation_angle, future.face_yaw;
+    const auto projection = project_rune_geometry(future.center_in_world(), future.face_yaw, future.rotation_angle,
+                                                  camera_matrix, distort_coeffs, T_camera2world);
 
-    RuneObservable observable{camera_matrix, distort_coeffs, transform};
-    observable.update(values);
-
-    auto result = std::vector<RuneAssociation::Tracked>{};
-    for (int feature = 1; feature < RuneObservable::kFeatureCount; ++feature)
-        if (observable.visible[feature])
-            result.push_back({feature, cv::Point2d{observable.points_in_image[feature].x(),
-                                                   observable.points_in_image[feature].y()}});
+    auto result = std::vector<RuneFeature>{};
+    for (int feature = 1; feature < RuneProjection::kFeatureCount; ++feature)
+    {
+        if (projection.visible[feature])
+        {
+            result.push_back({
+                feature,
+                cv::Point2d{projection.points_in_image[feature].x(), projection.points_in_image[feature].y()},
+            });
+        }
+    }
 
     return result;
 }

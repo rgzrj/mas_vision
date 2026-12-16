@@ -6,6 +6,7 @@
 #include "auto_buff/debug/buff_debug.hpp"
 #include <filesystem>
 #include <stdexcept>
+#include <string>
 
 namespace app
 {
@@ -16,6 +17,7 @@ struct BuffModules
     auto_buff::RmcsTracker tracker;
     auto_buff::RuneShooter shooter;
     auto_buff::BuffDebug debug;
+    std::string applied_color; // 最近一次设置的检测颜色；变化时由回放入口重置模型。
 
     explicit BuffModules(const std::filesystem::path &config)
         : detector(auto_buff::BuffDetector::create(config)), tracker(config, config.parent_path() / "hikcamera.yaml"),

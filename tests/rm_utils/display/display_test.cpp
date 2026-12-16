@@ -53,9 +53,10 @@ int main()
                                      "handeye_calibration: {R_camera2gimbal: [0,0,1,-1,0,0,0,-1,0], "
                                      "t_camera2gimbal: [0,0,0], R_gimbal2imubody: [1,0,0,0,1,0,0,0,1]}\n";
             const auto config_path = temporary.path / "buff.yaml";
-            std::ofstream(config_path) << "auto_buff:\n  track: {debug: true}\n  shoot: {debug: true}\n";
+            std::ofstream(config_path) << "auto_buff:\n  track: {debug: true, lost_timeout_s: 1.5, prediction_seconds: "
+                                          "0.1}\n  shoot: {debug: true}\n";
             auto_buff::TraditionalDetector detector(tests::traditional_config("red", YAML::Load("debug: true")),
-                                                      YAML::LoadFile(camera.string()));
+                                                    YAML::LoadFile(camera.string()));
             const auto observation = tests::detect(detector, blank, 0);
             auto_buff::DetectDebug(true).draw(observation.observation, observation.image);
             auto_buff::RmcsTracker tracker(config_path, camera);
@@ -64,12 +65,13 @@ int main()
             require(!shooter.shoot(tracking, tracking.timestamp), "Uninitialized shoot produced an aim");
             auto_buff::TraditionalDetector off_detector(tests::traditional_config(), YAML::LoadFile(camera.string()));
             const auto off_observation = tests::detect(off_detector, blank, 0);
-            const auto off_config = temporary.path / "buff_off.yaml";
-            std::ofstream(off_config) << "auto_buff: {track: {}}\n";
+            const auto off_config      = temporary.path / "buff_off.yaml";
+            std::ofstream(off_config) << "auto_buff: {track: {lost_timeout_s: 1.5, prediction_seconds: 0.1}}\n";
             auto_buff::RmcsTracker off_tracker(off_config, camera);
             const auto off_tracking = off_tracker.update(off_observation.observation, 0);
             auto_buff::RuneShooter off_shooter(auto_buff::RuneShooter::Config{});
-            require(!off_shooter.shoot(off_tracking, off_tracking.timestamp) && tracking.status == off_tracking.status &&
+            require(!off_shooter.shoot(off_tracking, off_tracking.timestamp) &&
+                        tracking.status == off_tracking.status &&
                         observation.observation.boards.size() == off_observation.observation.boards.size(),
                     "Debug display changed the module computation");
             auto valid_track                 = tracking;
@@ -78,9 +80,9 @@ int main()
             valid_track.state.rotation_speed = .8;
             valid_track.state.rotation_angle = 3.9;
             valid_track.state.inactive[0]    = true;
-            valid_track.gimbal_orientation   = Eigen::Quaterniond::Identity(); // 当前角、目标角与差值的显示分支。
-            const auto debug_aim = shooter.shoot(valid_track, valid_track.timestamp);
-            const auto plain_aim = off_shooter.shoot(valid_track, valid_track.timestamp);
+            valid_track.q_gimbal2world       = Eigen::Quaterniond::Identity(); // 当前角、目标角与差值的显示分支。
+            const auto debug_aim             = shooter.shoot(valid_track, valid_track.timestamp);
+            const auto plain_aim             = off_shooter.shoot(valid_track, valid_track.timestamp);
             require(debug_aim && plain_aim && debug_aim->aim_yaw == plain_aim->aim_yaw &&
                         debug_aim->aim_pitch == plain_aim->aim_pitch &&
                         debug_aim->should_shoot == plain_aim->should_shoot,

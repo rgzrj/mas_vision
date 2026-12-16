@@ -17,21 +17,27 @@ namespace app
 int run_record(const std::filesystem::path &path)
 try
 {
-    const auto config   = YAML::LoadFile(path.string());
-    const auto settings = config["recording"];
+    const auto config        = YAML::LoadFile(path.string());
+    const auto settings      = config["recording"];
     const auto executor_path = path.parent_path() / "executor.yaml";
-    const auto executor = YAML::LoadFile(executor_path.string());
-    const bool enable_buff = executor["enable_buff"].as<bool>();
+    const auto executor      = YAML::LoadFile(executor_path.string());
+    const bool enable_buff   = executor["enable_buff"].as<bool>();
+
     const auto pipeline = rm_utils::yaml_field<std::string>(settings, "pipeline", path, "recording").value_or("buff");
-    if (pipeline != "buff" && pipeline != "armor") throw std::runtime_error(path.string() + ": recording.pipeline must be armor or buff");
-    const auto duration = rm_utils::yaml_field<double>(config["runtime"], "max_runtime_s", path, "runtime").value_or(0.0);
+    if (pipeline != "buff" && pipeline != "armor")
+        throw std::runtime_error(path.string() + ": recording.pipeline must be armor or buff");
+
+    const auto duration =
+        rm_utils::yaml_field<double>(config["runtime"], "max_runtime_s", path, "runtime").value_or(0.0);
     if (!std::isfinite(duration) || duration < 0)
         throw std::runtime_error(path.string() + ": runtime.max_runtime_s must be finite and nonnegative");
     const bool show = rm_utils::yaml_field<bool>(config["display"], "enabled", path, "display").value_or(true);
+
     const auto options = record::RecorderConfig::from_yaml(settings, path);
     record::PairedRecorder recorder(options);
     third_party::MasLog::init(tool::utf8(recorder.directory() / "app.log"));
     save_session_configs(path.parent_path(), recorder.directory(), enable_buff || pipeline == "buff");
+
     YAML::Node manifest;
     manifest["pipeline"]            = pipeline;
     manifest["input"]["type"]       = "paired";
@@ -39,17 +45,23 @@ try
     manifest["input"]["frames_csv"] = "frames.csv";
     manifest["output"]["directory"] =
         tool::utf8(std::filesystem::relative(path.parent_path() / "../output/replay", recorder.directory()));
-    manifest["playback"]["speed"]        = 1.0;
+    manifest["playback"]["speed"] = 1.0;
+
     std::ofstream file(recorder.directory() / "replay.yaml");
     file << manifest;
     file.close();
-    if (!file) throw std::runtime_error("Cannot save replay manifest");
+    if (!file)
+        throw std::runtime_error("Cannot save replay manifest");
+
     UserSerial serial(tool::utf8(path.parent_path() / "serial_config.yaml"));
     hardware::PosePool poses(serial.dataTimeout());
-    auto                  camera = hardware::Camera::create(tool::utf8(path.parent_path() / "hikcamera.yaml"));
-    if (!camera->open()) MAS_LOG_WARN("Waiting for camera reconnect");
-    auto      &display = rm_utils::Display::get_instance();
-    if (show) display.start(rm_utils::DisplayConfig::from_yaml(executor["display"], executor_path, recorder.directory()));
+    auto camera = hardware::Camera::create(tool::utf8(path.parent_path() / "hikcamera.yaml"));
+    if (!camera->open())
+        MAS_LOG_WARN("Waiting for camera reconnect");
+    auto &display = rm_utils::Display::get_instance();
+    if (show)
+        display.start(rm_utils::DisplayConfig::from_yaml(executor["display"], executor_path, recorder.directory()));
+
     // 独立采集只启动接收任务，不周期发送视觉控制包，不链接实机线程。
     std::jthread receiver(
         [&]

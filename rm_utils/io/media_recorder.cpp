@@ -1,12 +1,14 @@
 #include "media_recorder.hpp"
 #include "mas_log.hpp"
 #include <chrono>
+#include <cmath>
 #include <ctime>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
 
-namespace tool {
+namespace tool
+{
 std::filesystem::path create_session_directory(const std::filesystem::path &root)
 {
     std::filesystem::create_directories(root);
@@ -25,15 +27,15 @@ std::filesystem::path create_session_directory(const std::filesystem::path &root
     }
 }
 
-MediaRecorder::MediaRecorder(const std::filesystem::path &root, double fps, bool raw, bool annotated, std::string format,
-                   bool save_timestamps)
-    : format_(std::move(format)), fps_(fps), save_raw_(raw), save_annotated_(annotated)
+MediaRecorder::MediaRecorder(const std::filesystem::path &root, double fps, Options options)
+    : fps_(fps), options_(options)
 {
-    if (format_ != "auto" && format_ != "avi")
-        throw std::runtime_error("record.format must be auto or avi");
+    if (!std::isfinite(fps) || fps < 0)
+        throw std::invalid_argument("Media frame rate must be finite and nonnegative");
     directory_ = create_session_directory(root);
+
     // 成对录制已有 frames.csv；只有普通媒体处理需要单独保存时间表。
-    if (save_timestamps)
+    if (options_.save_timestamps)
     {
         timestamps_.open(directory_ / "timestamps.csv");
         if (!timestamps_)
@@ -45,7 +47,7 @@ MediaRecorder::MediaRecorder(const std::filesystem::path &root, double fps, bool
 void MediaRecorder::open_video(cv::VideoWriter &writer, std::filesystem::path &output, const char *stem)
 {
     const auto mp4 = directory_ / (std::string(stem) + ".mp4");
-    if (format_ == "auto")
+    if (options_.format == Format::Auto)
     {
         try
         {
@@ -96,22 +98,23 @@ void MediaRecorder::write(const Frame &frame, const cv::Mat &annotated)
     size_ = frame.image.size();
     if (fps_ == 0)
     {
-        if (save_raw_)
+        if (options_.save_raw)
             write_image(directory_ / "raw.png", frame.image);
-        if (save_annotated_)
+        if (options_.save_annotated)
             write_image(directory_ / "annotated.png", annotated);
     }
     else
     {
-        auto append = [&](cv::VideoWriter &writer, std::filesystem::path &output, const char *stem,
-                          const cv::Mat &image) {
+        auto append =
+            [&](cv::VideoWriter &writer, std::filesystem::path &output, const char *stem, const cv::Mat &image)
+        {
             if (!writer.isOpened())
                 open_video(writer, output, stem);
             writer.write(image);
         };
-        if (save_raw_)
+        if (options_.save_raw)
             append(raw_writer_, raw_path_, "raw", frame.image);
-        if (save_annotated_)
+        if (options_.save_annotated)
             append(annotated_writer_, annotated_path_, "annotated_full", annotated);
     }
     if (timestamps_.is_open())
@@ -128,6 +131,10 @@ void MediaRecorder::close()
     raw_writer_.release();
     annotated_writer_.release();
     if (timestamps_.is_open())
+    {
         timestamps_.flush();
+        if (!timestamps_)
+            throw std::runtime_error("Cannot finish timestamp sidecar: " + utf8(directory_ / "timestamps.csv"));
+    }
 }
 } // namespace tool

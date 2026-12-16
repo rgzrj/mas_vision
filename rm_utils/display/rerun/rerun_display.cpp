@@ -41,7 +41,7 @@ RerunDisplay::RerunDisplay(const DisplayConfig &config) : impl_(std::make_unique
     const auto file     = config.recording.string();
     const auto &address = config.address;
     const bool spawn    = config.spawn;
-    auto recording = std::make_unique<rerun::RecordingStream>("mas_vision");
+    auto recording      = std::make_unique<rerun::RecordingStream>("mas_vision");
     if (spawn && address.empty())
     {
         rerun::SpawnOptions options;

@@ -10,15 +10,15 @@ add_library(auto_buff STATIC
     buff_detect/yolo/observation/pose_output.cpp
     buff_detect/yolo/pixels/pixel_geometry.cpp
     buff_detect/yolo/pixels/pixel_refiner.cpp
+    buff_track/rune_projection.cpp
     buff_track/pose/big_activated.cpp
     buff_track/pose/rune_camera.cpp
     buff_track/pose/rune_pnp.cpp
     buff_track/pose/rune_pose.cpp
-    buff_track/pose/rune_projection.cpp
     buff_track/predict/rune_predictor.cpp
-    buff_track/predict/rune_state.cpp
     buff_track/track/buff_tracker.cpp
     buff_track/track/rune_model.cpp
+    buff_track/track/rune_state.cpp
     buff_shoot/rune_shooter.cpp
     debug/buff_debug.cpp
     debug/visualize/detect_debug.cpp

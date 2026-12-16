@@ -87,6 +87,17 @@ cmake --build --preset dev -j4
 ctest --preset dev
 ```
 
+查看或筛选已登记的测试时，可在仓库根目录运行以下命令。
+
+```bash
+ctest --preset dev -N
+ctest --preset dev -L unit
+ctest --preset dev -L integration
+ctest --preset dev -LE "hardware|display"
+```
+
+[测试分类](tests/README.md)按执行条件筛选，不改变编译依赖。公共目标为 `vision_options`、`rm_display` 和 `rm_io`。显示和录制配置使用模块自己的默认值，显式填写的非法参数将报告配置路径及字段。详见[公共显示](rm_utils/display/README.md)和[媒体读写](rm_utils/io/README.md)。
+
 独立录制不需要推理后端；独立回放不需要海康或串口 SDK。release 预设输出 `build`，dev 输出 `build-dev`；旧生成器、编译器和架构变更使用新的构建目录，不复制 Windows 缓存或其他机器的虚拟环境。需要严格警告可向 `build_linux.sh` 传入 `-DVISION_WARNINGS_AS_ERRORS=ON`。
 
 自瞄同步 `process(frame)`，打符异步 `submit(frame)` / `poll()`；模式和曝光时间随帧保存，旧 epoch 结果丢弃。姿态池单写多读，等待后点预算 5ms，实际延迟受系统调度影响。`executor.yaml` 控制能力开关、可选运行时长与显示，指令有效期由 `VisionCommand` 统一管理。

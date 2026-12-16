@@ -3,6 +3,7 @@
 #include "rm_utils/display/display.hpp"
 #include "tests/common/test.hpp"
 #include <fstream>
+#include <limits>
 
 int main()
 {
@@ -19,6 +20,7 @@ int main()
                                      "spawn: unused, address: unused, image_encoding: unused, hud_encoding: unused}\n";
             auto &display = rm_utils::Display::get_instance();
             display.start_when_ready(config, temporary.path / "output");
+
             bool rejected = false;
             try
             {
@@ -46,6 +48,30 @@ int main()
             {
                 const auto frame = display.begin_frame(1);
                 display.display_add("HikCamera", cv::Mat::zeros(40, 60, CV_8UC3));
+            }
+
+            // 前一帧允许绘制。无效时间不能沿用它的采样结果，也不能推进采样时钟。
+            for (double invalid : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+                                   -std::numeric_limits<double>::infinity()})
+            {
+                bool failed = false;
+                try
+                {
+                    const auto frame = display.begin_frame(invalid);
+                }
+                catch (const std::invalid_argument &)
+                {
+                    failed = true;
+                }
+                require(failed && !display.image_due(), "Invalid time reused the previous frame");
+            }
+            {
+                const auto frame = display.begin_frame(1.001);
+                require(!display.image_due(), "Rejected frame reset the sampling clock");
+            }
+            {
+                const auto frame = display.begin_frame(1.04);
+                require(display.image_due(), "Valid frame after invalid time was lost");
             }
             display.poll();
             int windows = 0;

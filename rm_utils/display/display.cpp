@@ -214,7 +214,14 @@ void Display::layout(const std::vector<DisplayView> &views, std::span<const unsi
 void Display::set_time(double seconds)
 {
     std::lock_guard lock(impl_->mutex);
-    if ((!impl_->sdl && !impl_->rerun) || !std::isfinite(seconds))
+    if (!std::isfinite(seconds))
+    {
+        // 拒绝整帧，保留最后一次有效采样时间，避免下一帧绕过采样限制。
+        impl_->draw       = false;
+        impl_->frame_time = NAN;
+        throw std::invalid_argument("Display frame time must be finite");
+    }
+    if (!impl_->sdl && !impl_->rerun)
         return;
 
     if (impl_->rerun)

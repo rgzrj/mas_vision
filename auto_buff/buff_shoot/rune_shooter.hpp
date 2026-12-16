@@ -1,10 +1,13 @@
 #pragma once
 
-#include "auto_buff/buff_track/track_types.hpp"
+#include "auto_buff/buff_track/track/rune_state.hpp"
+#include "rm_utils/clock.hpp"
 #include "rm_utils/pimpl.hpp"
 
-#include <optional>
+#include <Eigen/Core>
+
 #include <filesystem>
+#include <optional>
 
 namespace auto_buff
 {
@@ -39,7 +42,7 @@ public:
         bool should_shoot = false; // 已选中待击板且处于 shoot 窗口的计算结果，由应用提交电控。
         bool idle         = true;  // 当前是否处于 RMCS idle 阶段。
 
-        auto_buff::AimPoint target; // 含角度偏置的单位瞄准方向及方向角速度/角加速度前馈。
+        auto_buff::AimPoint target; // 含角度偏置的单位瞄准方向；ff_v/ff_a 当前禁用，恒为零。
         Eigen::Vector3d center;     // 外推时刻的符中心，世界系米。
         Eigen::Vector3d attack;     // 弹道迭代选中的击打点；无待击板时退回符中心。
     };

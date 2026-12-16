@@ -1,539 +1,387 @@
 #include "rune_model.hpp"
 
+#include "auto_buff/buff_track/rune_geometry.hpp"
 #include "mas_log.hpp"
-#include "../pose/rune_pose.hpp"
-#include "../pose/rune_projection.hpp"
-#include "../predict/rune_predictor.hpp"
-#include "rm_utils/clock.hpp"
-#include "rm_utils/algorithm/math_tools.hpp"
-#include <opencv2/core.hpp>
 #include "rm_utils/algorithm/hungarian.hpp"
 #include "rm_utils/algorithm/kalman.hpp"
 #include "rm_utils/algorithm/mahalanobis.hpp"
+#include "rm_utils/algorithm/math_tools.hpp"
 
-#include <Eigen/Geometry>
-#include <array>
-#include <chrono>
+#include <opencv2/core.hpp>
+
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <functional>
 #include <limits>
 #include <numbers>
-#include <ranges>
 
-using namespace rm_utils;
-using namespace auto_buff;
-using namespace rm_utils::util;
-
-// 模型内部状态顺序为 [世界 x,y,z,角速度,转角,符面偏航]。
-// pose 只负责初始几何；此处独占 EKF、板位有效期和用于导出的拟合结果。
-
-struct RuneModel::Impl
+namespace auto_buff
 {
-    using StateVector      = RuneStateVector;
-    using Observable       = RuneObservable;
-    using Covariance       = Eigen::Matrix<double, 6, 6>;
-    using ProcessNoise     = Eigen::Matrix<double, 6, 6>;
-    using ObservationNoise = Eigen::Matrix<double, 2, 2>;
-    using KalmanGain       = Eigen::Matrix<double, 6, 2>;
-    using ObsJacobian      = Eigen::Matrix<double, 2, 6>;
 
-    static constexpr auto kInactiveTimeout = std::chrono::milliseconds{100}; // 待击板观测有效期。
+RuneModel::RuneModel(const RuneConfig &config, const cv::Mat &camera_matrix, const cv::Mat &distort_coeffs,
+                     const Eigen::Isometry3d &T_camera2world, const RunePose &pose, rm_utils::Timestamp timestamp)
+    : config_(config), camera_matrix_(camera_matrix), distort_coeffs_(distort_coeffs),
+      T_camera2world_(T_camera2world), init_timestamp_(timestamp), current_stamp_(timestamp)
+{
+    x_[kX]   = pose.center_in_world.x();
+    x_[kY]   = pose.center_in_world.y();
+    x_[kZ]   = pose.center_in_world.z();
+    x_[kW]   = 0.0;
+    x_[kA]   = pose.rotation_angle;
+    x_[kPsi] = pose.face_yaw_in_world;
 
-    // EKF 当前后验和运动拟合分开保存，拟合不反写滤波状态向量。
-    struct Context
+    // 初始误差协方差 P_ 的对角线方差（对应 [x, y, z, w, angle, face_yaw]，单位为 m²、(rad/s)²、rad²）。
+    P_.diagonal() << 64.0, 64.0, 64.0, 100.0, 25.0, 10.0;
+    Q_.diagonal() << config_.noise_x, config_.noise_y, config_.noise_z, config_.noise_rotation_speed,
+                     config_.noise_rotation_angle, config_.noise_face_yaw;
+    R_.diagonal() << config_.noise_observation, config_.noise_observation;
+
+    update_projection();
+
+    // 初始化保留 R 标（槽位 0）和种子板（槽位 1）两次顺序校正，不套用关联距离门限。
+    const std::array<cv::Point2d, 2> seed_pixels{pose.icon_pixel, pose.seed_pixel};
+    for (int feature = 0; feature < 2; ++feature)
     {
-        StateVector posteriors_state     = StateVector::Zero();
-        Covariance posteriors_covariance = Covariance::Identity();
-        ProcessNoise noise_process       = ProcessNoise::Zero();
+        const Eigen::Vector2d innovation =
+            Eigen::Vector2d{seed_pixels[feature].x, seed_pixels[feature].y} - projection_.points_in_image[feature];
+        const ObsJacobian H      = compute_observation_jacobian(feature); // 观测雅可比矩阵
+        const ObservationNoise S = innovation_covariance(H);              // 残差协方差，包含观测噪声 + 状态传播带来的不确定性
+        update_ekf(innovation, H, S);
+    }
 
-        RunePrediction prediction;
+    sync_predicted_features();
+}
 
-        auto set_noise(const RuneConfig &config) noexcept
-        {
-            noise_process.diagonal() << config.noise_x, config.noise_y, config.noise_z, config.noise_rotation_speed,
-                config.noise_rotation_angle, config.noise_face_yaw;
-        }
+// 更新特征投影
+void RuneModel::update_projection()
+{
+    projection_ = project_rune_geometry(Eigen::Vector3d{x_[kX], x_[kY], x_[kZ]}, x_[kPsi], x_[kA], camera_matrix_,
+                                        distort_coeffs_, T_camera2world_);
+}
 
-        // 沿用 RMCS 初始不确定度，使位置、角速度、转角和符面朝向可分别收敛。
-        auto reset_covariance() noexcept
-        {
-            auto diag = StateVector{};
-            diag << 64.0, 64.0, 64.0, 100.0, 25.0, 10.0;
-            posteriors_covariance = diag.asDiagonal();
-        }
+// 同步预测特征; 给关联模块准备预测点
+void RuneModel::sync_predicted_features()
+{
+    association_.predicted.clear();
+    for (int feature_id = 0; feature_id < RuneProjection::kFeatureCount; ++feature_id)
+    {
+        if (!projection_.visible[feature_id])
+            continue;
 
-        // 导出值副本给预测和火控；角速度可用拟合值，位置和当前转角仍取 EKF 后验。
-        auto get_state(const std::array<bool, 5> &inactive, rm_utils::Timestamp start_timestamp) const noexcept
-        {
-            return RuneState{
-                .x               = posteriors_state[kX],
-                .y               = posteriors_state[kY],
-                .z               = posteriors_state[kZ],
-                .start_timestamp = start_timestamp,
-                .rotation_speed =
-                    prediction.sine_valid
-                        ? prediction.sine_v + prediction.sine_a * std::sin(prediction.sine_phase)
-                        : (prediction.use_prediction_speed ? prediction.prediction_speed : posteriors_state[kW]),
-                .rotation_angle       = posteriors_state[kA],
-                .face_yaw             = posteriors_state[kPsi],
-                .inactive             = inactive,
-                .use_prediction_speed = prediction.use_prediction_speed,
-                .prediction_cost      = prediction.sine_valid ? prediction.sine_cost : prediction.prediction_cost,
-                .sine_C               = prediction.sine_C,
-                .sine_v               = prediction.sine_v,
-                .sine_a               = prediction.sine_a,
-                .sine_omega           = prediction.sine_omega,
-                .sine_phase           = prediction.sine_phase,
-                .sine_t               = prediction.sine_t,
-                .sine_valid           = prediction.sine_valid,
-                .update_count         = prediction.update_count,
-            };
-        }
+        association_.predicted.push_back({ feature_id, cv::Point2d{projection_.points_in_image[feature_id].x(),
+                                            projection_.points_in_image[feature_id].y()},
+        });
+    }
+}
+
+// 计算观测雅可比矩阵 H（状态 -> 像素）
+RuneModel::ObsJacobian RuneModel::compute_observation_jacobian(int feature_id) const
+{
+    if (x_.hasNaN())
+        return ObsJacobian::Zero();
+
+    const Eigen::Vector3d &point_in_camera = projection_.points_in_camera[feature_id];
+    const double depth                     = point_in_camera.z();
+    constexpr double kMinZ                 = 0.1;
+    if (depth < kMinZ)
+        return ObsJacobian::Zero();
+
+    const double fx = camera_matrix_.at<double>(0, 0);
+    const double fy = camera_matrix_.at<double>(1, 1);
+
+    // 2x3 投影雅可比：OpenCV 相机系三维点 -> 图像二维像素（针孔近似，实际重投影仍带畸变）。
+    Eigen::Matrix<double, 2, 3> J_camera2pixel;
+    J_camera2pixel << fx / depth, 0.0       , -fx * point_in_camera.x() / (depth * depth),
+                      0.0       , fy / depth, -fy * point_in_camera.y() / (depth * depth);
+
+    // 3x3 旋转矩阵：世界系 -> OpenCV 相机系。
+    const Eigen::Matrix3d R_world2camera = T_camera2world_.rotation().transpose().eval();
+
+    // 3x6 状态雅可比：EKF 六维状态 -> 特征点世界系三维坐标。
+    Eigen::Matrix<double, 3, 6> J_state2world = Eigen::Matrix<double, 3, 6>::Zero();
+    J_state2world(0, kX) = 1.0;
+    J_state2world(1, kY) = 1.0;
+    J_state2world(2, kZ) = 1.0;
+
+    const double angle                 = x_[kA];
+    const double face_yaw              = x_[kPsi];
+    const Eigen::Matrix3d R_rune2world = rune_face_to_world(face_yaw); // 3x3 旋转矩阵：符面局部系 -> 世界系。
+
+    Eigen::Vector3d point_in_rune = Eigen::Vector3d::Zero();
+    if (feature_id == RuneProjection::kFeatureIcon)
+    {
+        point_in_rune = RunePagePoints::kIcon;
+    }
+    else
+    {
+        const int slot     = feature_id - 1;
+        const double alpha = angle + slot * 2.0 * std::numbers::pi / 5.0;
+        point_in_rune      = rune_board_point(slot, angle);
+
+        // 符板绕中心旋转的局部切向向量（局部坐标对转角 kA 的导数），旋到世界系后填入第 kA 列。
+        const Eigen::Vector3d tangent_in_rune(kRuneGlobalRadius * std::cos(alpha),
+                                              kRuneGlobalRadius * std::sin(alpha), 0.0);
+        J_state2world.col(kA) = R_rune2world * tangent_in_rune;
+    }
+    J_state2world.col(kPsi) = Eigen::Vector3d::UnitZ().cross(R_rune2world * point_in_rune);
+
+    // 链式相乘：(camera -> pixel) * (world -> camera) * (state -> world) = (state -> pixel)。
+    ObsJacobian H;
+    H.noalias() = J_camera2pixel * R_world2camera * J_state2world;
+    return H;
+}
+
+RuneModel::ObservationNoise RuneModel::innovation_covariance(const ObsJacobian &H) const
+{
+    return H * P_ * H.transpose() + R_;
+}
+
+bool RuneModel::update_ekf(const Eigen::Vector2d &innovation, const ObsJacobian &H, const ObservationNoise &S)
+{
+    if (!innovation.allFinite() || !H.allFinite() || !S.allFinite())
+        return false;
+
+    const ObservationNoise S_inv = S.inverse();
+    if (!S_inv.allFinite())
+        return false;
+
+    const KalmanGain K = P_ * H.transpose() * S_inv;
+
+    StateVector next_x = x_;
+    next_x.noalias() += K * innovation;
+    if (!next_x.allFinite())
+        return false;
+
+    next_x[kPsi] = rm_utils::limit_rad(next_x[kPsi]);
+
+    P_ = rm_utils::util::correct_covariance(P_, H, K, R_);
+    x_ = next_x;
+
+    update_projection();
+    return true;
+}
+
+void RuneModel::predict(double dt, rm_utils::Timestamp now, const Eigen::Isometry3d &T_camera2world)
+{
+    T_camera2world_ = T_camera2world;
+    current_stamp_  = now;
+
+    // EKF 预测按恒角速度推进转角；正弦/恒速拟合参数单独推进，用于导出角速度与未来状态。
+    x_[kA]   = x_[kA] + x_[kW] * dt;
+    x_[kPsi] = rm_utils::limit_rad(x_[kPsi]);
+
+    Covariance F = Covariance::Identity();
+    F(kA, kW)    = dt;
+    P_           = rm_utils::util::predict_covariance(P_, F, Q_);
+
+    if (prediction_.sine_valid)
+    {
+        prediction_.sine_t += dt;
+        prediction_.sine_phase += prediction_.sine_omega * dt;
+    }
+
+    update_projection();
+}
+
+std::vector<std::optional<int>> RuneModel::match_observations(std::span<const RawObservation> observations) const
+{
+    const int obs_count  = static_cast<int>(observations.size());
+    constexpr int kSlots = RuneProjection::kFeatureCount;
+
+    // 统一兼容判据：特征当前可见，且 R 标只配 0 号槽、符板/圆环只配 1～5 号槽。
+    const auto can_match = [&](const RawObservation &obs, int slot) noexcept
+    {
+        return projection_.visible[slot] && (obs.is_icon == (slot == RuneProjection::kFeatureIcon));
     };
 
-    RuneConfig config{};
-    Observable observable;
-
-    Context context;
-    std::array<bool, 5> blade_inactive{};                        // true 表示该板位仍可击打，沿用原版 inactive 命名。
-    std::array<rm_utils::Timestamp, 5> blade_inactive_timeout{}; // 最近待击板校正延长该板位有效期。
-    RuneAssociation association{};
-    rm_utils::Timestamp init_timestamp{};
-    rm_utils::Timestamp current_stamp;
-    RunePredictor predictor;
-
-    explicit Impl(const RuneConfig &cfg)
+    std::array<ObservationNoise, kSlots> prior_S{};
+    for (int slot = 0; slot < kSlots; ++slot)
     {
-        config = cfg;
-        context.set_noise(config);
-        context.reset_covariance();
+        const bool needed = std::ranges::any_of(observations, [&](const auto &obs) { return can_match(obs, slot); });
+        if (needed)
+            prior_S[slot] = innovation_covariance(compute_observation_jacobian(slot));
     }
 
-    // 初始化求解和跟踪投影共享同一份内参与畸变，避免两条几何路径不一致。
-    auto configure_camera(const cv::Mat &matrix, const cv::Mat &coeff) noexcept -> void
+    // 用平方马氏距离构造代价矩阵；不可见点或类型不符组合保持无穷大，由匈牙利虚拟节点拒绝超门限观测。
+    constexpr double kInf = std::numeric_limits<double>::max() / 4.0;
+    Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic> cost(obs_count, kSlots);
+    cost.setConstant(kInf);
+
+    for (int i = 0; i < obs_count; ++i)
     {
-        observable.camera_matrix  = matrix;
-        observable.distort_coeffs = coeff;
-    }
-
-    auto update_transform(const Eigen::Isometry3d &t) noexcept -> void
-    {
-        observable.T_camera2world = t;
-    }
-
-    // EKF 预测只用恒角速度推进转角；正弦/恒速拟合用于导出角速度及未来状态。
-
-    static auto predict_state(double dt, const StateVector &last) -> StateVector
-    {
-        auto next  = last;
-        next[kA]   = last[kA] + last[kW] * dt;
-        next[kPsi] = rm_utils::limit_rad(last[kPsi]);
-        return next;
-    }
-
-    // 转角对角速度的导数为 dt；其余状态在本轮保持恒定，再叠加过程噪声。
-    auto predict_covariance(double dt, const Covariance &covariance) const -> Covariance
-    {
-        auto jacobian    = Covariance{Covariance::Identity()};
-        jacobian(kA, kW) = dt;
-        return rm_utils::util::predict_covariance(covariance, jacobian, context.noise_process);
-    }
-
-    // 观测雅可比：针孔像素投影 × 世界到 OpenCV 相机旋转 × 局部特征对状态的导数。
-    // 雅可比沿用上游针孔近似，实际像素投影仍通过公共投影函数应用畸变。
-
-    auto make_observation_jacobian(int feature_id) const -> ObsJacobian
-    {
-        const auto &state = context.posteriors_state;
-        if (state.hasNaN())
-            return ObsJacobian::Zero();
-
-        const auto theta           = state[kA];
-        const auto psi             = state[kPsi];
-        const auto r_cam_from_odom = observable.T_camera2world.rotation().transpose().eval();
-
-        const auto &point_in_camera = observable.points_in_camera[feature_id];
-        const auto depth            = point_in_camera.z();
-        constexpr auto kMinZ        = 0.1;
-        if (depth < kMinZ)
-            return ObsJacobian::Zero();
-
-        Eigen::Matrix<double, 2, 3> proj_jac;
-        // clang-format off
-        proj_jac <<
-            observable.camera_matrix.at<double>(0, 0) / depth,                        0, -observable.camera_matrix.at<double>(0, 0) * point_in_camera.x() / (depth * depth),
-                                                  0, observable.camera_matrix.at<double>(1, 1) / depth, -observable.camera_matrix.at<double>(1, 1) * point_in_camera.y() / (depth * depth);
-        // clang-format on
-
-        Eigen::Matrix<double, 3, 6> pos_jac;
-        pos_jac.setZero();
-        pos_jac(0, kX) = 1.0;
-        pos_jac(1, kY) = 1.0;
-        pos_jac(2, kZ) = 1.0;
-
-        const auto r_face = rune_face_to_world(psi);
-
-        Eigen::Vector3d local_point = Eigen::Vector3d::Zero();
-
-        if (feature_id == Observable::kFeatureIcon)
+        for (int slot = 0; slot < kSlots; ++slot)
         {
-            local_point = RunePagePoints::kIcon;
-        }
-        else
-        {
-            const auto slot  = feature_id - 1;
-            const auto alpha = theta + slot * 2.0 * std::numbers::pi / 5.0;
-            local_point      = rune_board_point(slot, theta);
-            const Eigen::Vector3d d_local_d_theta(kRuneGlobalRadius * std::cos(alpha),
-                                                  kRuneGlobalRadius * std::sin(alpha), 0.0);
-            pos_jac.col(kA) = r_face * d_local_d_theta;
-        }
-        pos_jac.col(kPsi) = Eigen::Vector3d::UnitZ().cross(r_face * local_point);
-
-        ObsJacobian J;
-        J.noalias() = proj_jac * r_cam_from_odom * pos_jac;
-        return J;
-    }
-
-    // 单个二维像素观测的 EKF 校正；只有数值有效时才提交新状态和协方差。
-
-    auto update(const Eigen::Vector2d &innovation, const ObsJacobian &jacobian,
-                const ObservationNoise &innovation_covariance) -> bool
-    {
-        const auto prior_state      = context.posteriors_state;
-        const auto prior_covariance = context.posteriors_covariance;
-        if (!innovation.allFinite() || !jacobian.allFinite() || !innovation_covariance.allFinite())
-            return false;
-
-        ObservationNoise noise_obs = ObservationNoise::Identity() * config.noise_observation;
-
-        const ObservationNoise innovation_cov_inv = innovation_covariance.inverse();
-        if (!innovation_cov_inv.allFinite())
-            return false;
-
-        KalmanGain kalman_gain = prior_covariance * jacobian.transpose() * innovation_cov_inv;
-
-        auto posterior_state = StateVector{prior_state};
-        posterior_state.noalias() += kalman_gain * innovation;
-
-        if (!posterior_state.allFinite())
-            return false;
-        posterior_state[kPsi] = rm_utils::limit_rad(posterior_state[kPsi]);
-
-        const auto posterior_covariance =
-            rm_utils::util::correct_covariance(prior_covariance, jacobian, kalman_gain, noise_obs);
-
-        context.posteriors_state      = posterior_state;
-        context.posteriors_covariance = posterior_covariance;
-
-        observable.update(posterior_state);
-        return true;
-    }
-
-    // 初始化：PnP 给出中心、符面偏航和相位；初始角速度置零，再用 R/种子中心校正。
-
-    auto init(const RunePose &pose, rm_utils::Timestamp timestamp) -> void
-    {
-        context.posteriors_state       = StateVector::Zero();
-        context.posteriors_state[kX]   = pose.center_in_world.x();
-        context.posteriors_state[kY]   = pose.center_in_world.y();
-        context.posteriors_state[kZ]   = pose.center_in_world.z();
-        context.posteriors_state[kW]   = 0.0;
-        context.posteriors_state[kA]   = pose.rotation_angle;
-        context.posteriors_state[kPsi] = pose.face_yaw_in_world;
-
-        context.reset_covariance();
-        init_timestamp     = timestamp;
-        context.prediction = RunePrediction{};
-        predictor.reset();
-
-        blade_inactive.fill(false);
-        blade_inactive_timeout.fill(rm_utils::Timestamp{});
-
-        observable.update(context.posteriors_state);
-
-        const std::array seed_pixels{pose.icon_pixel, pose.seed_pixel};
-        const ObservationNoise noise = ObservationNoise::Identity() * config.noise_observation;
-        for (int feature = 0; feature < 2; ++feature)
-        {
-            // 初始化保留两次顺序校正，不额外套用关联阶段的距离检查。
-            const Eigen::Vector2d innovation =
-                Eigen::Vector2d(seed_pixels[feature].x, seed_pixels[feature].y) - observable.points_in_image[feature];
-            const auto jacobian = make_observation_jacobian(feature);
-            const ObservationNoise covariance =
-                jacobian * context.posteriors_covariance * jacobian.transpose() + noise;
-            update(innovation, jacobian, covariance);
-        }
-
-        association.matched.clear();
-        association.predicted.clear();
-        for (int feature_id = 0; feature_id < Observable::kFeatureCount; ++feature_id)
-        {
-            if (!observable.visible[feature_id])
-                continue;
-            association.predicted.push_back({
-                feature_id,
-                cv::Point2d{observable.points_in_image[feature_id].x(), observable.points_in_image[feature_id].y()},
-            });
-        }
-    }
-
-    // 正常帧先 predict，再 correct；即使没有观测也要推进时间、协方差和正弦相位。
-
-    auto predict(double dt, rm_utils::Timestamp stamp) -> void
-    {
-        current_stamp = stamp;
-
-        const auto prior_state      = predict_state(dt, context.posteriors_state);
-        const auto prior_covariance = predict_covariance(dt, context.posteriors_covariance);
-
-        context.posteriors_state      = prior_state;
-        context.posteriors_covariance = prior_covariance;
-
-        if (context.prediction.sine_valid)
-        {
-            context.prediction.sine_t += dt;
-            context.prediction.sine_phase += context.prediction.sine_omega * dt;
-        }
-
-        observable.update(prior_state);
-    }
-
-    // 校正：更新投影与板位时限 → 类型约束关联 → 顺序 EKF 更新 → 用真实校正样本拟合。
-
-    auto correct(std::span<const auto_buff::RuneIcon> icons,
-                 std::span<const auto_buff::RuneBullseye> bullseyes) -> bool
-    {
-
-        for (auto &&[inactive, timeout] : std::views::zip(blade_inactive, blade_inactive_timeout))
-        {
-            if (current_stamp >= timeout)
-                inactive = false;
-        }
-
-        association.predicted.clear();
-        for (int feature_id = 0; feature_id < Observable::kFeatureCount; ++feature_id)
-        {
-            if (!observable.visible[feature_id])
-                continue;
-            association.predicted.push_back({
-                feature_id,
-                cv::Point2d{observable.points_in_image[feature_id].x(), observable.points_in_image[feature_id].y()},
-            });
-        }
-
-        // R 只能匹配特征 0；其余观测只能匹配板位 1～5。颜色已在适配层统一。
-        struct Obs
-        {
-            Eigen::Vector2d pixel;
-            bool is_icon;
-            bool is_inactive;
-        };
-
-        auto observations = std::vector<Obs>{};
-        for (const auto &ic : icons)
-            observations.push_back({Eigen::Vector2d(ic.center.x, ic.center.y), true, false});
-        for (const auto &bs : bullseyes)
-            observations.push_back({Eigen::Vector2d(bs.center.x, bs.center.y), false, !bs.active});
-
-        if (observations.empty())
-        {
-            // 空观测只刷新投影和状态有效期，不校正、不向拟合器添加预测点。
-            association.matched.clear();
-            return false;
-        }
-        const auto N = static_cast<int>(observations.size());
-        const auto M = Observable::kFeatureCount;
-
-        auto innovation_covariances = std::array<ObservationNoise, M>{};
-
-        ObservationNoise R = ObservationNoise::Identity() * config.noise_observation;
-        const auto &P      = context.posteriors_covariance;
-
-        for (int j = 0; j < M; ++j)
-        {
-            const auto jacobian = make_observation_jacobian(j);
-            innovation_covariances[j] = jacobian * P * jacobian.transpose() + R;
-        }
-
-        // 用平方马氏距离构造代价矩阵；不可见点和类型不符的组合保持无穷大。
-        // 匈牙利算法的虚拟匹配负责拒绝超出门限或没有对应物的观测。
-        constexpr auto kInf = std::numeric_limits<double>::max() / 4;
-        auto cost           = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic>(N, M);
-        cost.setConstant(kInf);
-
-        for (int i = 0; i < N; ++i)
-        {
-            for (int j = 0; j < M; ++j)
-            {
-                if (!observable.visible[j])
-                    continue;
-
-                bool mismatch =
-                    observations[i].is_icon ? (j != Observable::kFeatureIcon) : (j == Observable::kFeatureIcon);
-                if (mismatch)
-                    continue;
-
-                auto innovation = observations[i].pixel - observable.points_in_image[j];
-                auto d2         = rm_utils::util::mahalanobis_distance(innovation, innovation_covariances[j]);
-                if (!d2)
-                    continue;
-                cost(i, j) = *d2;
-            }
-        }
-
-        auto assignments = rm_utils::util::hungarian_assign(cost, config.gate_threshold);
-
-        association.matched.clear();
-        auto inactive_corrected = 0, active_corrected = 0;
-        for (int i = 0; i < N; ++i)
-        {
-            if (!assignments[i])
-                continue;
-            auto j = *assignments[i];
-            if (j < 0 || j >= M)
+            if (!can_match(observations[i], slot))
                 continue;
 
-            // 前一个观测可能使特征不可见，不能将零增益校正计为成功观测。
-            if (!observable.visible[j])
-                continue;
-            // 每条观测按最新后验重算一次；距离检查和校正共用本次 H/S。
-            auto innovation      = observations[i].pixel - observable.points_in_image[j];
-            const auto current_h = make_observation_jacobian(j);
-            const ObservationNoise covariance =
-                current_h * context.posteriors_covariance * current_h.transpose() + R;
-            auto d2 = rm_utils::util::mahalanobis_distance(innovation, covariance);
-            if (!d2)
-                continue;
-
-            if (!update(innovation, current_h, covariance))
-                continue;
-            if (!observations[i].is_icon && j != Observable::kFeatureIcon)
-            {
-                const auto blade = static_cast<std::size_t>(j - 1);
-                if (observations[i].is_inactive)
-                {
-                    blade_inactive[blade] = true;
-                    inactive_corrected++;
-                    blade_inactive_timeout[blade] = current_stamp + kInactiveTimeout;
-                }
-                else
-                {
-                    active_corrected++;
-                }
-            }
-            association.matched.push_back({j, cv::Point2d{observations[i].pixel.x(), observations[i].pixel.y()}});
+            const Eigen::Vector2d innovation = observations[i].pixel - projection_.points_in_image[slot];
+            if (const auto d2 = rm_utils::util::mahalanobis_distance(innovation, prior_S[slot]))
+                cost(i, slot) = *d2;
         }
-
-        const auto elapsed = std::chrono::duration<double>(current_stamp - init_timestamp).count();
-        predictor.correct(inactive_corrected, active_corrected, current_stamp, elapsed, context.posteriors_state[kA],
-                          context.prediction);
-
-        return inactive_corrected > 0;
     }
 
-    // 发散检查仅依据当前后验；预热和能否击打由 RuneState::get_aimpoints 判断。
+    return rm_utils::util::hungarian_assign(cost, config_.gate_threshold);
+}
 
-    auto diverged() const -> bool
+bool RuneModel::correct(std::span<const RuneIcon> icons, std::span<const RuneBullseye> bullseyes)
+{
+    for (std::size_t blade = 0; blade < blade_inactive_.size(); ++blade)
     {
-        const auto &state = context.posteriors_state;
-        const auto &cov   = context.posteriors_covariance;
+        if (current_stamp_ >= blade_inactive_timeout_[blade])
+            blade_inactive_[blade] = false;
+    }
 
-        // 符面法线（约定：指向远离车的方向）与 odom原点->符心 连线的夹角，应远小于 45 度
-        auto face_angle = std::numeric_limits<double>::quiet_NaN();
-        if (const auto r_xy = std::hypot(state[kX], state[kY]); r_xy > 0.5)
-        {
-            const auto to_center = std::atan2(state[kY], state[kX]);
-            face_angle           = std::abs(rm_utils::limit_rad(state[kPsi] - to_center));
-        }
+    sync_predicted_features();
 
-        auto checks = std::array{
-            cov(kX, kX) > 150.0,
-            cov(kY, kY) > 150.0,
-            std::abs(state[kX]) > 15.0,
-            std::abs(state[kY]) > 15.0,
-            std::abs(state[kZ]) > 5.0,
-            std::abs(state[kW]) > 10.0 * std::numbers::pi,
-            face_angle > rm_utils::deg2rad(config.diverge_face_angle),
-            state.hasNaN() == true,
-            state.allFinite() == false,
-        };
-        if (std::ranges::any_of(checks, std::identity{}))
-        {
-            // 限频跨越模型重建，避免不稳定观测导致每帧输出整组状态。
-            static thread_local std::chrono::steady_clock::time_point log_time{};
-            const auto now = std::chrono::steady_clock::now();
-            if (log_time == std::chrono::steady_clock::time_point{} || now - log_time >= std::chrono::seconds(5))
-            {
-                constexpr std::array reasons{"cov_x", "cov_y",      "range_x",   "range_y",        "range_z",
-                                             "speed", "face_angle", "state_nan", "state_nonfinite"};
-                const auto failed = std::ranges::find(checks, true) - checks.begin();
-                MAS_LOG_WARN("Rune diverged: reason={}, state=[{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f}], "
-                             "cov_diag=[{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f}], face_angle={:.4f}, update_count={}",
-                             reasons[failed], state[kX], state[kY], state[kZ], state[kW], state[kA], state[kPsi],
-                             cov(kX, kX), cov(kY, kY), cov(kZ, kZ), cov(kW, kW), cov(kA, kA), cov(kPsi, kPsi),
-                             face_angle, context.prediction.update_count);
-                log_time = now;
-            }
-            return true;
-        }
+    std::vector<RawObservation> observations;
+    observations.reserve(icons.size() + bullseyes.size());
+    for (const auto &ic : icons)
+        observations.push_back({Eigen::Vector2d{ic.center.x, ic.center.y}, true, false});
+    for (const auto &bs : bullseyes)
+        observations.push_back({Eigen::Vector2d{bs.center.x, bs.center.y}, false, !bs.active});
+
+    if (observations.empty())
+    {
+        // 空观测只刷新投影和板位有效期，不校正、不向拟合器添加预测点。
+        association_.matched.clear();
         return false;
     }
-};
 
-// 对外接口只转发到模型实现，保持 EKF 与关联缓存的唯一所有权。
+    const auto assignments = match_observations(observations);
 
-RuneModel::RuneModel(const RuneConfig &cfg) : pimpl{std::make_unique<Impl>(cfg)} {}
+    association_.matched.clear();
+    int inactive_corrected = 0;
+    int active_corrected   = 0;
 
-RuneModel::~RuneModel() noexcept = default;
+    for (std::size_t i = 0; i < observations.size(); ++i)
+    {
+        if (!assignments[i])
+            continue;
 
-auto RuneModel::update_camera(const cv::Mat &matrix, const cv::Mat &coeff) noexcept -> void
-{
-    pimpl->configure_camera(matrix, coeff);
+        const int slot = *assignments[i];
+        if (slot < 0 || slot >= RuneProjection::kFeatureCount)
+            continue;
+
+        // 前一个观测的更新可能把当前特征推到近裁剪面后，不能将零增益校正计为成功观测。
+        if (!projection_.visible[slot])
+            continue;
+
+        // 每条匹配观测必须按最新状态 x_、协方差 P_ 与投影重算一次 H 和 S，不复用匹配阶段的先验。
+        const Eigen::Vector2d innovation = observations[i].pixel - projection_.points_in_image[slot];
+        const ObsJacobian H              = compute_observation_jacobian(slot);
+        const ObservationNoise S         = innovation_covariance(H);
+        if (!rm_utils::util::mahalanobis_distance(innovation, S))
+            continue;
+
+        if (!update_ekf(innovation, H, S))
+            continue;
+
+        if (!observations[i].is_icon && slot != RuneProjection::kFeatureIcon)
+        {
+            const auto blade = static_cast<std::size_t>(slot - 1);
+            if (observations[i].is_inactive)
+            {
+                blade_inactive_[blade] = true;
+                ++inactive_corrected;
+                blade_inactive_timeout_[blade] = current_stamp_ + kInactiveTimeout;
+            }
+            else
+            {
+                ++active_corrected;
+            }
+        }
+        association_.matched.push_back({slot, cv::Point2d{observations[i].pixel.x(), observations[i].pixel.y()}});
+    }
+
+    const double elapsed = std::chrono::duration<double>(current_stamp_ - init_timestamp_).count();
+    predictor_.correct(inactive_corrected, active_corrected, current_stamp_, elapsed, x_[kA], prediction_);
+
+    return inactive_corrected > 0;
 }
 
-auto RuneModel::update_transform(const Eigen::Isometry3d &t) noexcept -> void
+bool RuneModel::diverged() const
 {
-    pimpl->update_transform(t);
+    // 符面背向法线与“世界系原点 -> 符心”连线的水平夹角，正常正对时应远小于 45 度。
+    double face_angle = std::numeric_limits<double>::quiet_NaN();
+    if (const double r_xy = std::hypot(x_[kX], x_[kY]); r_xy > 0.5)
+    {
+        const double to_center = std::atan2(x_[kY], x_[kX]);
+        face_angle             = std::abs(rm_utils::limit_rad(x_[kPsi] - to_center));
+    }
+
+    const std::array checks{
+        P_(kX, kX) > 150.0,
+        P_(kY, kY) > 150.0,
+        std::abs(x_[kX]) > 15.0,
+        std::abs(x_[kY]) > 15.0,
+        std::abs(x_[kZ]) > 5.0,
+        std::abs(x_[kW]) > 10.0 * std::numbers::pi,
+        face_angle > rm_utils::deg2rad(config_.diverge_face_angle),
+        x_.hasNaN(),
+        !x_.allFinite(),
+    };
+    if (std::ranges::any_of(checks, std::identity{}))
+    {
+        // 限频跨越模型重建，避免不稳定观测导致每帧输出整组状态。
+        static thread_local std::chrono::steady_clock::time_point log_time{};
+        const auto now = std::chrono::steady_clock::now();
+        if (log_time == std::chrono::steady_clock::time_point{} || now - log_time >= std::chrono::seconds(5))
+        {
+            constexpr std::array reasons{"cov_x", "cov_y",      "range_x",   "range_y",        "range_z",
+                                         "speed", "face_angle", "state_nan", "state_nonfinite"};
+            const auto failed = std::ranges::find(checks, true) - checks.begin();
+            MAS_LOG_WARN("Rune diverged: reason={}, state=[{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f}], "
+                         "cov_diag=[{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f}], face_angle={:.4f}, update_count={}",
+                         reasons[failed], x_[kX], x_[kY], x_[kZ], x_[kW], x_[kA], x_[kPsi], P_(kX, kX), P_(kY, kY),
+                         P_(kZ, kZ), P_(kW, kW), P_(kA, kA), P_(kPsi, kPsi), face_angle, prediction_.update_count);
+            log_time = now;
+        }
+        return true;
+    }
+    return false;
 }
 
-auto RuneModel::init(const RunePose &pose, rm_utils::Timestamp timestamp) -> void
+RuneState RuneModel::state() const noexcept
 {
-    pimpl->init(pose, timestamp);
+    return RuneState{
+        .x               = x_[kX],
+        .y               = x_[kY],
+        .z               = x_[kZ],
+        .start_timestamp = init_timestamp_,
+        .rotation_speed  = prediction_.sine_valid
+                               ? prediction_.sine_v + prediction_.sine_a * std::sin(prediction_.sine_phase)
+                               : (prediction_.use_prediction_speed ? prediction_.prediction_speed : x_[kW]),
+        .rotation_angle       = x_[kA],
+        .face_yaw             = x_[kPsi],
+        .inactive             = blade_inactive_,
+        .use_prediction_speed = prediction_.use_prediction_speed,
+        .prediction_cost      = prediction_.sine_valid ? prediction_.sine_cost : prediction_.prediction_cost,
+        .sine_C               = prediction_.sine_C,
+        .sine_v               = prediction_.sine_v,
+        .sine_a               = prediction_.sine_a,
+        .sine_omega           = prediction_.sine_omega,
+        .sine_phase           = prediction_.sine_phase,
+        .sine_t               = prediction_.sine_t,
+        .sine_valid           = prediction_.sine_valid,
+        .update_count         = prediction_.update_count,
+    };
 }
 
-auto RuneModel::predict(double dt, rm_utils::Timestamp now) -> void
-{
-    pimpl->predict(dt, now);
-}
-
-auto RuneModel::correct(std::span<const auto_buff::RuneIcon> icons,
-                        std::span<const auto_buff::RuneBullseye> bullseyes) -> bool
-{
-    return pimpl->correct(icons, bullseyes);
-}
-
-auto RuneModel::diverged() const -> bool
-{
-    return pimpl->diverged();
-}
-
-auto RuneModel::state() const noexcept -> RuneState
-{
-    return pimpl->context.get_state(pimpl->blade_inactive, pimpl->init_timestamp);
-}
-
-auto RuneModel::association() const -> const RuneAssociation &
-{
-    return pimpl->association;
-}
-
-auto RuneModel::ekf_snapshot() const noexcept -> RuneEkfSnapshot
+RuneEkfSnapshot RuneModel::ekf_snapshot() const noexcept
 {
     RuneEkfSnapshot result;
     for (int i = 0; i < 6; ++i)
     {
-        result.state[i]    = pimpl->context.posteriors_state[i];
-        result.variance[i] = pimpl->context.posteriors_covariance(i, i);
+        result.state[i]    = x_[i];
+        result.variance[i] = P_(i, i);
     }
     return result;
 }
+
+const RuneAssociation &RuneModel::association() const
+{
+    return association_;
+}
+
+} // namespace auto_buff

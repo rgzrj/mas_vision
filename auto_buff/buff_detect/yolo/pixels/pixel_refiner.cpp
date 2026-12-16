@@ -211,13 +211,9 @@ bool refine_yolo_board_pixels(const cv::Mat &image, Board &board, std::span<cons
     if (std::count(sectors.begin(), sectors.end(), true) < 9)
         return false;
 
-    // 先写入椭圆搜索几何；实测轴线通过后才会写入物理板心。
-    board.center        = center;
-    board.radius        = major;
-    board.ellipse_axes  = ellipse.size;
-    board.ellipse_angle = ellipse.angle;
-    board.fit_error     = fit_error;
-    board.arc_coverage  = double(points.size()) / 180;
+    // 先写入椭圆初值中心与主半轴尺度；实测轴线通过后才会写入物理板心。
+    board.center = center;
+    board.radius = major;
     if (board.appearance != Appearance::full_mark)
         return false; // 单一椭圆中心不冒充透视下的物理圆心。
 

@@ -14,6 +14,7 @@
 
 - `buff_detect` 只认识图像坐标，不读取相机外参，也不生成三维位置。
 - `buff_track` 不读取 YOLO 的类别通道和关键点下标，只消费 `RuneObservation` 中的 `RuneIcon`、`Board`、`LightArm`，不依赖检测器对象或完成帧元信息。
+- 颜色由 mode/调度层决定并在检测层过滤；跟踪层不保存或判断颜色，只消费已过滤的二维观测，换色由调度层重置跟踪模型。
 - `PoseDetection` 是 YOLO 适配层的私有协议，不能进入公共类型或跟踪层。
 - 未激活板和小符已激活圆环都可以提供四点；大符激活灯臂只提供灯臂观测，板心由空间几何重建。
 
@@ -205,15 +206,18 @@ color + r_hint + arm_points + contour
 
 | 文件 | 职责 |
 | --- | --- |
+| `rune_config.hpp` | EKF 过程/观测噪声与 PnP 初始化固定门限 |
+| `rune_geometry.hpp` | 物理尺寸常量、局部五点模型与符面到世界旋转矩阵 |
+| `rune_feature.hpp` | 带槽位编号的二维图像特征点与关联结果 |
+| `rune_projection.hpp/.cpp` | 世界系神符三维特征到当前相机图像的无状态几何投影 |
 | `pose/rune_camera.cpp` | 读取相机标定与手眼标定，维护相机到世界变换 |
 | `pose/rune_pnp.cpp` | 五点排序与 OpenCV PnP |
-| `pose/rune_pose.cpp` | 初始化候选、误差和布局检查 |
-| `pose/rune_projection.cpp` | 状态中的三维特征投影到图像 |
+| `pose/rune_pose.hpp/.cpp` | 单帧初始位姿结构、候选误差和布局检查 |
 | `pose/big_activated.cpp` | 大符激活灯臂轮廓重建板心 |
-| `track/rune_model.cpp` | EKF、关联和板位有效期 |
+| `track/rune_state.hpp/.cpp` | 世界系状态快照、时间推进与世界系瞄准点 |
+| `track/rune_model.hpp/.cpp` | 内部六维 EKF 模型、数据关联和板位有效期 |
 | `track/buff_tracker.cpp` | 单帧观测组装与模型生命周期 |
-| `predict/rune_predictor.cpp` | 恒速/正弦拟合与未来投影 |
-| `predict/rune_state.cpp` | 状态推进和世界瞄准点 |
+| `predict/rune_predictor.hpp/.cpp` | 运动拟合参数、恒速/正弦拟合与未来投影 |
 
 ## 常见错误
 

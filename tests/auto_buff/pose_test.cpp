@@ -1,7 +1,8 @@
 #include "auto_buff/buff_track/pose/rune_pose.hpp"
 #include "auto_buff/buff_track/pose/rune_camera.hpp"
-#include "auto_buff/buff_track/pose/rune_projection.hpp"
 #include "auto_buff/buff_track/pose/big_activated.hpp"
+#include "auto_buff/buff_track/rune_geometry.hpp"
+#include "auto_buff/buff_track/rune_projection.hpp"
 #include "auto_buff/buff_track/track/buff_tracker.hpp"
 #include "auto_buff/buff_detect/yolo/observation/pose_output.hpp"
 #include "auto_buff/buff_detect/yolo/pixels/pixel_geometry.hpp"
@@ -74,7 +75,6 @@ static void check_big_activated(const std::filesystem::path &camera_yaml, const 
             raw.state = 2;
             raw.score = .95;
             raw.valid.fill(true);
-            raw.point_scores.fill(.99);
             raw.points = {{project({-.16, -.32, -.0111}, angle), project({-.06, -.164, -.0111}, angle), icon,
                            project({.06, -.164, -.0111}, angle), project({.16, -.32, -.0111}, angle)}};
             const std::array<cv::Point2d, 12> silhouette{{{-.068, .15394},
@@ -262,7 +262,7 @@ int main()
                                           "handeye_calibration: {R_camera2gimbal: [0,0,1,-1,0,0,0,-1,0], "
                                           "t_camera2gimbal: [0,0,0], R_gimbal2imubody: [1,0,0,0,1,0,0,0,1]}\n";
             const auto track_config = directory.path / "auto_buff.yaml";
-            std::ofstream(track_config) << "auto_buff: {track: {}}\n";
+            std::ofstream(track_config) << "auto_buff: {track: {lost_timeout_s: 1.5, prediction_seconds: 0.1}}\n";
             auto_buff::RuneCamera pose_camera(camera_yaml);
             check_big_activated(camera_yaml, track_config);
             const auto &intrinsic        = pose_camera.camera_matrix();
@@ -291,13 +291,13 @@ int main()
             auto observation = auto_buff::make_pose_detection(decoded, image, false, timing);
             auto_buff::filter_rune_observations(observation, auto_buff::RuneMode::small, auto_buff::EnemyColor::RED);
             require(observation.observation.markers.size() == 1 && observation.observation.boards.size() == 1 &&
-                        observation.observation.boards.front().features_valid,
+                        observation.observation.boards.front().features_valid &&
+                        observation.observation.boards.front().color == auto_buff::EnemyColor::RED,
                     "SZU five-point protocol failed before PnP");
-            // 指定红色检测后，无色 R 应配合红色待击板建立模型。
+            // 指定红色检测后，无色 R 应配合红色待击板建立模型；颜色归检测层，track 只消费几何观测。
             auto_buff::RmcsTracker tracker(track_config, camera_yaml);
             const auto tracked = tracker.update(observation.observation, 0);
-            require(tracked.initialized && tracked.color == auto_buff::EnemyColor::RED,
-                    "YOLO red selection prevented RMCS initialization with a real red board");
+            require(tracked.initialized, "RMCS failed to initialize from the red-filtered observation");
             std::vector<auto_buff::RuneIcon> icons;
             std::vector<auto_buff::RuneBullseye> boards;
             for (const auto &marker : observation.observation.markers)
@@ -316,13 +316,9 @@ int main()
             require(pose && (pose->center_in_world - Eigen::Vector3d(5, 0, 0)).norm() < .05,
                     "PnP failed known 3D geometry");
             // 使用生产代码的投影检验解，而非只检查 PnP 返回了一个值。
-            auto_buff::RuneObservable projection;
-            projection.camera_matrix  = intrinsic;
-            projection.distort_coeffs = distortion;
-            projection.T_camera2world = camera_transform;
-            auto_buff::RuneStateVector state;
-            state << pose->center_in_world, .8, pose->rotation_angle, pose->face_yaw_in_world;
-            projection.update(state);
+            const auto projection = auto_buff::project_rune_geometry(
+                pose->center_in_world, pose->face_yaw_in_world, pose->rotation_angle,
+                intrinsic, distortion, camera_transform);
             const auto r       = icons.front().center;
             const double error = (projection.points_in_image[0] - Eigen::Vector2d(r.x, r.y)).norm();
             require(error < 1, "PnP R reprojection error exceeds one pixel");

@@ -26,9 +26,9 @@ void ShootDebug::draw(const TrackResult &track, const std::optional<RuneShooter:
 
     // 姿态同时供Rerun曲线和图像文字使用，只计算一次。
     std::optional<std::pair<double, double>> gimbal_angles;
-    if (track.gimbal_orientation)
+    if (track.q_gimbal2world)
     {
-        const Eigen::Vector3d forward = *track.gimbal_orientation * Eigen::Vector3d::UnitX();
+        const Eigen::Vector3d forward = *track.q_gimbal2world * Eigen::Vector3d::UnitX();
         gimbal_angles                 = std::pair{std::atan2(forward.y(), forward.x()),
                                                   std::atan2(-forward.z(), std::hypot(forward.x(), forward.y()))};
     }
