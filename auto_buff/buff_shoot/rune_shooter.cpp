@@ -120,6 +120,7 @@ struct RuneShooter::Impl
         auto yaw               = 0.0;
         auto pitch             = 0.0;
         auto fly_time          = initial_fly_time;
+        bool have_blade        = false; // 反映最终迭代是否真选中待击板
 
         // 飞行时间会改变符板未来位置；按 RMCS 原版最多迭代五次至 1 ms 收敛。
         for (std::size_t i = 0; i < kMaxIterate; ++i)
@@ -133,12 +134,14 @@ struct RuneShooter::Impl
             {
                 target_point = aimpoints.front();
                 attack       = target_point.position;
+                have_blade   = true;
             }
             else
             {
                 // 预热未完成或画面没有待击板时只瞄准中心，绝不允许发弹。
                 attack       = center;
                 target_point = auto_buff::AimPoint{attack};
+                have_blade   = false;
             }
 
             const auto trajectory = rm_utils::Trajectory(config.bullet_speed, attack.head<2>().norm(), attack.z(),
@@ -163,16 +166,29 @@ struct RuneShooter::Impl
             +std::cos(pitch) * std::sin(yaw),
             -std::sin(pitch),
         };
-        // [已禁用] 方向前馈：待串口协议扩展并由电控消费后恢复；当前只发 yaw/pitch/fire_advice。
-        // target.ff_v = target_point.ff_v;
-        // target.ff_a = target_point.ff_a;
+        // 由射线角速度 ω = ff_v = (p × v) / |p|² (rad/s) 投影为欧拉角速度（pitch = -atan2(z, r)，下为正）：
+        //   yaw_ff   = ωz - (z / r²) * (ωx * x + ωy * y)
+        //   pitch_ff = (ωy * x - ωx * y) / r；r <= 1e-3 或退回符心 (ff_v = 0) 时置零。
+        const auto ff_v     = target_point.ff_v;
+        const auto r2       = attack.x() * attack.x() + attack.y() * attack.y();
+        const auto r        = std::sqrt(r2);
+        auto       yaw_ff   = 0.0;
+        auto       pitch_ff = 0.0;
+
+        if (r > 1e-3) 
+        {
+            yaw_ff   = ff_v.z() - (attack.z() / r2) * (ff_v.x()*attack.x() + ff_v.y()*attack.y());
+            pitch_ff = (ff_v.y()*attack.x() - ff_v.x()*attack.y()) / r;
+        }
 
         return Aimed{
             .aim_yaw         = yaw,
             .aim_pitch       = pitch,
+            .yaw_ff          = yaw_ff,
+            .pitch_ff        = pitch_ff,
             .fly_time        = fly_time,
             .prediction_time = fly_time + fixed_delay,
-            .fire_advice     = selected && !idle,
+            .fire_advice     = have_blade && !idle,
             .idle            = idle,
             .target          = target,
             .center          = center,

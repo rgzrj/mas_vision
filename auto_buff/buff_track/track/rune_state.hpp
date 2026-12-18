@@ -17,7 +17,7 @@ struct AimPoint
     Eigen::Vector3d position = Eigen::Vector3d::Zero(); // 世界系三维坐标，单位米。
 
     bool valid           = true;
-    Eigen::Vector3d ff_v = Eigen::Vector3d::Zero(); // 瞄准射线方向角速度，单位 rad/s；当前前馈禁用，恒为零。
+    Eigen::Vector3d ff_v = Eigen::Vector3d::Zero(); // 瞄准射线方向角速度，单位 rad/s；
     Eigen::Vector3d ff_a = Eigen::Vector3d::Zero(); // 瞄准射线方向角加速度，单位 rad/s²；当前前馈禁用，恒为零。
 
     AimPoint() = default;

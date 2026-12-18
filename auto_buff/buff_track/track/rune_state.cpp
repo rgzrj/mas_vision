@@ -66,29 +66,28 @@ auto RuneState::get_aimpoints(rm_utils::Timestamp now) const -> AimPoints
         const auto world = (Eigen::Vector3d{x, y, z} + r_face * local).eval();
         auto aimpoint    = AimPoint{world};
 
-        // [已禁用] RMCS 方向前馈 ff_v/ff_a：瞄准射线方向的角速度/角加速度。
-        // 当前串口协议只发 yaw/pitch/fire_advice，电控未消费前馈，暂停计算以免每帧空算。
-        // 待协议扩展并由电控作为速度/加速度前馈接入后，恢复以下计算（含 local_v/local_a/world_v/world_a）。
-        // const auto alpha     = rotation_angle + slot * 2.0 * std::numbers::pi / 5.0;
-        // const auto sin_a     = std::sin(alpha);
-        // const auto cos_a     = std::cos(alpha);
-        // const auto omega     = rotation_speed;
+        // 计算瞄准射线的角速度向量 ff_v = (world × world_v) / |world|² (rad/s)，
+        // 其中 local_v 为局部板心 {R·sinα, -R·cosα, 0} 对时间的解析导数；加速度前馈 ff_a 暂未启用。
+        const auto alpha   = rotation_angle + slot * 2.0 * std::numbers::pi / 5.0;
+        const auto sin_a   = std::sin(alpha);
+        const auto cos_a   = std::cos(alpha);
+        const auto omega   = rotation_speed;
         // const auto alpha_acc = sine_valid ? sine_a * sine_omega * std::cos(sine_phase) : 0.0;
-        // const auto local_v   = Eigen::Vector3d{kRuneGlobalRadius * cos_a * omega,
-        //                                      kRuneGlobalRadius * sin_a * omega, 0.0};
+        const auto local_v = Eigen::Vector3d{kRuneGlobalRadius * cos_a * omega,
+                                             kRuneGlobalRadius * sin_a * omega, 0.0};
         // const auto local_a   = Eigen::Vector3d{
         //     kRuneGlobalRadius * cos_a * alpha_acc - kRuneGlobalRadius * sin_a * omega * omega,
         //     kRuneGlobalRadius * sin_a * alpha_acc + kRuneGlobalRadius * cos_a * omega * omega, 0.0};
-        // const auto world_v = (r_face * local_v).eval();
+        const auto world_v = (r_face * local_v).eval();
         // const auto world_a = (r_face * local_a).eval();
-        // if (const auto distance = world.norm(); distance > 1e-6)
-        // {
-        //     const auto ff_v = (world.cross(world_v) / (distance * distance)).eval();
+        if (const auto distance = world.norm(); distance > 1e-6)
+        {
+            const auto ff_v = (world.cross(world_v) / (distance * distance)).eval();
+            aimpoint.ff_v   = ff_v;
         //     const auto ff_a = (world.cross(world_a) / (distance * distance) -
         //                        ff_v * (2.0 * world.dot(world_v) / (distance * distance))).eval();
-        //     aimpoint.ff_v = ff_v;
         //     aimpoint.ff_a = ff_a;
-        // }
+        }
 
         // 与 RMCS 保持一致：每次仅取遍历顺序中的首个待击板，不在此新增选板策略。
         result.emplace_back(aimpoint);

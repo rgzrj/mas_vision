@@ -1,4 +1,5 @@
 #include "auto_buff/buff_shoot/rune_shooter.hpp"
+#include "auto_buff/buff_track/rune_geometry.hpp"
 #include "rm_utils/algorithm/trajectory.hpp"
 #include "tests/common/test.hpp"
 #include <cmath>
@@ -76,6 +77,49 @@ int main()
             require(std::abs(shoot_aim->aim_yaw - .135343) < 1e-6 && std::abs(shoot_aim->aim_pitch + .0203165) < 1e-6 &&
                         std::abs(shoot_aim->fly_time - .232633) < 1e-6,
                     "MAS trajectory integration changed the recorded buff fire-control baseline");
+
+            // 解析前馈回归（非零 z/y/face_yaw）：独立用线速度公式复算命中时刻瞄准点角速度真值，
+            // 验证 ff_v(角速度向量)→yaw_ff/pitch_ff 投影正确，防把 ω 当线速度代入的量纲错误。
+            {
+                auto_buff::RuneState s{};
+                s.x = 5; s.y = 0.5; s.z = 1.2;
+                s.face_yaw         = 0.3;
+                s.rotation_speed   = 0.8;
+                s.rotation_angle   = 3.9;
+                s.inactive[0]      = true;
+                const auto t0      = rm_utils::Timestamp{} + std::chrono::milliseconds(4500);
+                auto_buff::RuneShooter sh(auto_buff::RuneShooter::Config{});
+                (void)sh.aim(s, t0, t0);                                  // 启动 idle/shoot 周期
+                const auto a = sh.aim(s, t0, t0 + std::chrono::milliseconds(410)); // shoot 窗，选中待击板
+                require(a && a->fire_advice, "ff test: rune not in shoot window");
+
+                // 复算命中时刻状态（prediction_time = fly_time + fixed_delay），独立求线速度真值。
+                auto hit = s;
+                hit.transition(a->prediction_time);
+                const auto rf = auto_buff::rune_face_to_world(hit.face_yaw);
+                const auto p  = (Eigen::Vector3d{hit.x, hit.y, hit.z} +
+                                rf * auto_buff::rune_board_point(0, hit.rotation_angle)).eval();
+                const auto al = hit.rotation_angle;
+                const auto lv = Eigen::Vector3d{auto_buff::kRuneGlobalRadius * std::cos(al) * hit.rotation_speed,
+                                                auto_buff::kRuneGlobalRadius * std::sin(al) * hit.rotation_speed, 0.0};
+                const auto v  = (rf * lv).eval();
+                const auto r2 = p.x() * p.x() + p.y() * p.y();
+                const auto r  = std::sqrt(r2);
+                const auto yaw_truth   = (p.x() * v.y() - p.y() * v.x()) / r2;
+                const auto rdot        = (p.x() * v.x() + p.y() * v.y()) / r;
+                const auto pitch_truth = -(v.z() * r - p.z() * rdot) / (r2 + p.z() * p.z());
+                // 容差 1e-3 覆盖飞行迭代 <1ms 残差（attack 态与 prediction_time 态之差）；量纲错误公式误差 >>1e-3。
+                require(std::abs(a->yaw_ff - yaw_truth) < 1e-3 && std::abs(a->pitch_ff - pitch_truth) < 1e-3,
+                        "Buff ff projection deviates from analytic linear-velocity truth (nonzero z)");
+                require(std::abs(a->yaw_ff) > 1e-3, "Buff ff should be nonzero for a spinning rune");
+
+                // 零转速 → 前馈为零。
+                auto s0 = s;
+                s0.rotation_speed = 0;
+                const auto a0 = sh.aim(s0, t0, t0 + std::chrono::milliseconds(410));
+                require(a0 && std::abs(a0->yaw_ff) < 1e-12 && std::abs(a0->pitch_ff) < 1e-12,
+                        "Buff ff should vanish at zero rotation speed");
+            }
 
             const auto next_idle = shooter.aim(state, stamp, stamp + std::chrono::milliseconds(610));
             require(next_idle && !next_idle->fire_advice && next_idle->idle,
