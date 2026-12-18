@@ -48,3 +48,8 @@ CMakeUserPresets.json
 /hardware/serial/common/include/serial/impl/win.h
 /hardware/serial/common/src/impl/win.cc
 /hardware/serial/common/src/impl/list_ports/list_ports_win.cc
+
+# 本地设计与学习文档，不纳入版本库
+/docs/armor_plan接口设计.md
+/docs/开源借鉴学习笔记.md
+/docs/火控升级实施方案_DP_MPC_单包版.md
