@@ -1,0 +1,22 @@
+TinyMPC — 轻量级模型预测控制求解器（ADMM + Riccati 递推）
+
+真实出处 / 作者：
+  TinyMPC: Model-Predictive Control on Resource-Constrained Microcontrollers
+  Anoushka Alavilli, Khai Nguyen, Sam Schoedel, Brian Plancher, Zachary Manchester
+  Carnegie Mellon University / Barnard College — ICRA 2024
+  Conic-TinyMPC（二阶锥约束 + 自适应 rho 扩展）— ICRA 2026
+  上游仓库：https://github.com/TinyMPC/TinyMPC
+
+许可：MIT（见随附 LICENSE，原文照留）。
+  注：上游 LICENSE 版权行 "Copyright (c) 2017 Lectem" 为上游自带的模板占位，
+  按 MIT 要求原样保留，不改写；真实作者署名以本 NOTICE 为准。
+
+MAS 集成适配（相对上游的改动，均已注明）：
+  1. src/tinympc/types.hpp：`#include <Eigen.h>` → `#include <Eigen/Dense>`。
+     上游依赖自带 include/Eigen/Eigen.h wrapper；本工程复用仓库 Eigen3::Eigen，
+     直接包含 <Eigen/Dense>，不引入该 wrapper。其余源码保持上游原样。
+  2. 构建裁剪：仅编 QP 路径 admm.cpp / tiny_api.cpp / rho_benchmark.cpp；
+     省去 embedded codegen.cpp（admm/tiny_api/rho_benchmark 均不引用它）。
+     rho_benchmark.cpp 为 admm.cpp 自适应 rho 所依赖，保留。
+
+拷贝来源：上游 commit 7adecb8（浅克隆）。

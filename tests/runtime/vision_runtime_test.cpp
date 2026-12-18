@@ -191,7 +191,7 @@ int main()
                     if (phase == 0 && submitted == 2)
                     {
                         feed(serial, poses, commands, 0);
-                        require(commands.submit(commands.state(), std::chrono::steady_clock::now(), {true, .25f, -.5f, 1}),
+                        require(commands.submit(commands.state(), std::chrono::steady_clock::now(), {.found = 1, .fire_advice = 1, .target_yaw = .25f, .target_pitch = -.5f}),
                                 "Cannot seed armor command");
                         complete_requests = true;
                         phase             = 1;
@@ -263,7 +263,7 @@ int main()
                     if (recovery++ == 0)
                     {
                         feed(serial, poses, commands, 0);
-                        require(commands.submit(commands.state(), std::chrono::steady_clock::now(), {true, .25f, -.5f, 1}),
+                        require(commands.submit(commands.state(), std::chrono::steady_clock::now(), {.found = 1, .fire_advice = 1, .target_yaw = .25f, .target_pitch = -.5f}),
                                 "Cannot seed command after inference timeout");
                         return CameraFrame{};
                     }
@@ -287,7 +287,7 @@ int main()
             g_shutdown   = false;
             fail_collect = false;
             feed(serial, poses, commands, 0);
-            require(commands.submit(commands.state(), std::chrono::steady_clock::now(), {true, .25f, -.5f, 1}),
+            require(commands.submit(commands.state(), std::chrono::steady_clock::now(), {.found = 1, .fire_advice = 1, .target_yaw = .25f, .target_pitch = -.5f}),
                     "Cannot seed pose-wait command");
             int pose_polls = 0;
             std::jthread posterior;
@@ -356,7 +356,7 @@ int main()
             g_shutdown = false;
             fail_init = false;
             feed(serial, poses, commands, 2);
-            require(commands.submit(commands.state(), std::chrono::steady_clock::now(), {true, .25f, -.5f, 1}), "Cannot seed disabled-mode command");
+            require(commands.submit(commands.state(), std::chrono::steady_clock::now(), {.found = 1, .fire_advice = 1, .target_yaw = .25f, .target_pitch = -.5f}), "Cannot seed disabled-mode command");
             int disabled_polls = 0;
             run([&](auto timeout)
             {
@@ -372,7 +372,7 @@ int main()
                 else if (disabled_polls == 3)
                 {
                     feed(serial, poses, commands, 0);
-                    require(commands.submit(commands.state(), std::chrono::steady_clock::now(), {true, .25f, -.5f, 1}), "Cannot seed recovered armor command");
+                    require(commands.submit(commands.state(), std::chrono::steady_clock::now(), {.found = 1, .fire_advice = 1, .target_yaw = .25f, .target_pitch = -.5f}), "Cannot seed recovered armor command");
                 }
                 else
                 {
@@ -413,7 +413,7 @@ int main()
                     ready = true;
                     while (!begin) std::this_thread::yield();
                     commands.update({frame.state.mode, frame.state.epoch + 1});
-                    seeded = commands.submit(commands.state(), std::chrono::steady_clock::now(), {true, .75f, .5f, 1});
+                    seeded = commands.submit(commands.state(), std::chrono::steady_clock::now(), {.found = 1, .fire_advice = 1, .target_yaw = .75f, .target_pitch = .5f});
                     shared.push(Eigen::Quaterniond::Identity(), std::chrono::steady_clock::now());
                 });
                 while (!ready) std::this_thread::yield();
@@ -483,7 +483,7 @@ int main()
                     }
                     feed(serial, poses, commands, step == 3 ? 2 : 0);
                     const auto now = std::chrono::steady_clock::now();
-                    require(commands.submit(commands.state(), now, {true, .25f, -.5f, 1}),
+                    require(commands.submit(commands.state(), now, {.found = 1, .fire_advice = 1, .target_yaw = .25f, .target_pitch = -.5f}),
                             "Cannot seed command for pipeline fault");
                     cv::Mat image = step == 1 && armor_fault ? cv::Mat::zeros(64, 64, CV_8UC2) : first;
                     return CameraFrame{image, now - 1ms, now};
@@ -506,7 +506,7 @@ int main()
                 const auto exposure = std::chrono::steady_clock::now();
                 shared.push(Eigen::Quaterniond::Identity(), exposure);
                 const runtime::FrameContext frame{CameraFrame{first, exposure, exposure}, commands.state()};
-                require(commands.submit(frame.state, exposure, {true, .25f, -.5f, 1}), "Cannot seed recovery command");
+                require(commands.submit(frame.state, exposure, {.found = 1, .fire_advice = 1, .target_yaw = .25f, .target_pitch = -.5f}), "Cannot seed recovery command");
                 const auto previous_destroyed = destroyed;
                 const auto previous_created = created;
                 const auto previous_collected = collected;
@@ -539,7 +539,7 @@ int main()
                 const auto exposure = std::chrono::steady_clock::now();
                 shared.push(Eigen::Quaterniond::Identity(), exposure);
                 const runtime::FrameContext frame{CameraFrame{first, exposure, exposure}, commands.state()};
-                require(commands.submit(frame.state, exposure, {true, .25f, -.5f, 1}), "Cannot seed fatal-frame command");
+                require(commands.submit(frame.state, exposure, {.found = 1, .fire_advice = 1, .target_yaw = .25f, .target_pitch = -.5f}), "Cannot seed fatal-frame command");
                 require(pipeline.submit(frame), "Fatal-frame request was rejected");
                 fail_draw_allocation = allocation_failure;
                 fail_draw_logic = !allocation_failure;
@@ -568,7 +568,7 @@ int main()
                 shared.push(Eigen::Quaterniond::Identity(), exposure);
                 const runtime::FrameContext invalid_frame{
                     CameraFrame{cv::Mat::zeros(64, 64, CV_8UC2), exposure, exposure}, commands.state()};
-                require(commands.submit(invalid_frame.state, exposure, {true, .25f, -.5f, 1}),
+                require(commands.submit(invalid_frame.state, exposure, {.found = 1, .fire_advice = 1, .target_yaw = .25f, .target_pitch = -.5f}),
                         "Cannot seed armor exception command");
                 bool propagated = false;
                 {

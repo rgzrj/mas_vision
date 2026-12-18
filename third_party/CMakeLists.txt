@@ -24,3 +24,5 @@ target_compile_definitions(TracyClient PUBLIC TRACY_DELAYED_INIT)
 target_link_libraries(buff_utils PUBLIC Tracy::TracyClient)
 # 第三方 SDK 本体；自有显示适配位于 rm_utils/display。
 add_subdirectory(rerun/sdk/rerun_cpp_sdk EXCLUDE_FROM_ALL)
+# TinyMPC（CMU/Barnard, MIT）轻量 MPC 求解器；P1 由 auto_aim/armor_shoot 的 GimbalPlanner 链接。
+add_subdirectory(tinympc)

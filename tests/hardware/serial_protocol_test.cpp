@@ -7,7 +7,7 @@ int main()
     return tests::run("serial_protocol_test",
                       []
                       {
-                          static_assert(sizeof(SendPacket) == 10);
+                          static_assert(sizeof(SendPacket) == 18);
 #ifndef SENTRY
                           static_assert(sizeof(ReceivePacket) == 17);
 #endif

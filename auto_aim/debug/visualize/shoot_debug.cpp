@@ -22,7 +22,7 @@ void ShootDebug::draw(const cv::Mat &bgr_img, const std::optional<Target> &targe
     const double gimbal_pitch = gimbal[1];
     const float target_yaw    = result.aim_yaw;
     const float target_pitch  = result.aim_pitch;
-    const auto fire           = result.should_shoot;
+    const auto fire           = result.fire_advice;
 
     std::vector<rm_utils::DisplayText> texts;
     std::vector<rm_utils::DisplayPoint> points;
@@ -85,7 +85,7 @@ void ShootDebug::plot(const AimResult &result)
         return;
     display.scalar("armor/shoot/angles/yaw_rad", result.aim_yaw);
     display.scalar("armor/shoot/angles/pitch_rad", result.aim_pitch);
-    display.scalar("armor/shoot/state/fire", result.should_shoot);
+    display.scalar("armor/shoot/state/fire", result.fire_advice);
 }
 
 void ShootDebug::clear()

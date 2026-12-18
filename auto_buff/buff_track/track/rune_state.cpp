@@ -67,7 +67,7 @@ auto RuneState::get_aimpoints(rm_utils::Timestamp now) const -> AimPoints
         auto aimpoint    = AimPoint{world};
 
         // [已禁用] RMCS 方向前馈 ff_v/ff_a：瞄准射线方向的角速度/角加速度。
-        // 当前串口协议只发 yaw/pitch/should_shoot，电控未消费前馈，暂停计算以免每帧空算。
+        // 当前串口协议只发 yaw/pitch/fire_advice，电控未消费前馈，暂停计算以免每帧空算。
         // 待协议扩展并由电控作为速度/加速度前馈接入后，恢复以下计算（含 local_v/local_a/world_v/world_a）。
         // const auto alpha     = rotation_angle + slot * 2.0 * std::numbers::pi / 5.0;
         // const auto sin_a     = std::sin(alpha);

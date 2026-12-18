@@ -85,7 +85,7 @@ int main()
             const auto plain_aim             = off_shooter.shoot(valid_track, valid_track.timestamp);
             require(debug_aim && plain_aim && debug_aim->aim_yaw == plain_aim->aim_yaw &&
                         debug_aim->aim_pitch == plain_aim->aim_pitch &&
-                        debug_aim->should_shoot == plain_aim->should_shoot,
+                        debug_aim->fire_advice == plain_aim->fire_advice,
                     "Module debug flag changed the ballistic result");
             auto_buff::DetectDebug(true).draw(observation.observation, blank);
             auto_buff::TrackDebug(true).draw(valid_track, blank);

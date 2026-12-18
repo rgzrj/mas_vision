@@ -35,7 +35,7 @@ void ShootDebug::draw(const TrackResult &track, const std::optional<RuneShooter:
     if (values)
     {
         display.scalar("shoot/valid", bool(aimed));
-        display.scalar("shoot/should_shoot", aimed && aimed->should_shoot);
+        display.scalar("shoot/fire_advice", aimed && aimed->fire_advice);
         if (aimed)
         {
             display.scalar("shoot/yaw_rad", aimed->aim_yaw);
@@ -92,7 +92,7 @@ void ShootDebug::draw(const TrackResult &track, const std::optional<RuneShooter:
             texts.push_back({"Diff: N/A", 10, 74, 20, {200, 200, 200, 255}});
         std::ostringstream info, distance, timing;
         info << std::fixed << std::setprecision(3) << "RUNE  omega:" << track.state.rotation_speed
-             << " rad/s  fire:" << int(aimed->should_shoot) << (aimed->idle ? "  IDLE" : "  SHOOT");
+             << " rad/s  fire:" << int(aimed->fire_advice) << (aimed->idle ? "  IDLE" : "  SHOOT");
         distance << std::fixed << std::setprecision(2) << "Dist:" << aimed->attack.norm() << " m  Valid:YES";
         timing << std::fixed << std::setprecision(1) << "Flight:" << aimed->fly_time * 1000
                << " ms  Prediction:" << aimed->prediction_time * 1000 << " ms";
@@ -111,7 +111,7 @@ void ShootDebug::clear()
     if (!display.values_enabled())
         return;
     display.scalar("shoot/valid", 0);
-    display.scalar("shoot/should_shoot", 0);
+    display.scalar("shoot/fire_advice", 0);
     for (const char *name : {"yaw_rad", "pitch_rad", "flight_s", "prediction_s", "gimbal_yaw_rad", "gimbal_pitch_rad"})
         display.scalar(std::string("shoot/") + name, NAN);
     display.point3d("world/attack", NAN, NAN, NAN);

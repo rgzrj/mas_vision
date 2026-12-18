@@ -40,9 +40,11 @@ struct ReceivePacket
 struct SendPacket
 {
     bool    found;
-    float   target_yaw;
-    float   target_pitch;
     uint8_t fire_advice;
+    float   target_yaw;        // rad
+    float   yaw_feedforward;   // rad/s，速度前馈
+    float   target_pitch;      // rad
+    float   pitch_feedforward; // rad/s，速度前馈
 };
 
 #pragma pack(pop)

@@ -70,7 +70,7 @@ AimResult ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::st
     // 无目标情况处理
     if (!target.has_value())
     {
-        return {false, static_cast<float>(gimbal_yaw), static_cast<float>(gimbal_pitch), false};
+        return {false, false, static_cast<float>(gimbal_yaw), static_cast<float>(gimbal_pitch)};
     }
 
     // 总延迟 = 处理延迟 + 发弹延迟
@@ -92,7 +92,7 @@ AimResult ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::st
     {
         aim_point_.valid = false;
 
-        return {true, static_cast<float>(gimbal_yaw), static_cast<float>(gimbal_pitch), false};
+        return {true, false, static_cast<float>(gimbal_yaw), static_cast<float>(gimbal_pitch)};
     }
 
     // 迭代求解飞行时间 (最多 10 次，收敛条件：相邻两次 fly_time 差 < 0.001)
@@ -114,7 +114,7 @@ AimResult ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::st
 
         if (!aim_point_iter.valid)
         {
-            return {true, static_cast<float>(gimbal_yaw), static_cast<float>(gimbal_pitch), false};
+            return {true, false, static_cast<float>(gimbal_yaw), static_cast<float>(gimbal_pitch)};
         }
 
         // 计算新弹道
@@ -128,7 +128,7 @@ AimResult ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::st
             MAS_LOG_DEBUG("Unsolvable trajectory in iter {}: speed={:.2f}, d={:.2f}, z={:.2f}", iter + 1, bullet_speed_, d, xyz.z());
             aim_point_.valid = false;
 
-            return {true, static_cast<float>(gimbal_yaw), static_cast<float>(gimbal_pitch), false};
+            return {true, false, static_cast<float>(gimbal_yaw), static_cast<float>(gimbal_pitch)};
         }
 
         // 保留本次选板对应的有效弹道，最终角度不再另算或回退默认仰角限制。
@@ -174,14 +174,14 @@ AimResult ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::st
     double yaw_tolerance   = dist < 3.0 ? yaw_tolerance_near_ : yaw_tolerance_far_;
     double pitch_tolerance = dist < 3.0 ? pitch_tolerance_near_ : pitch_tolerance_far_;
 
-    bool should_shoot = false;
+    bool fire_advice = false;
     if (converged && aim_point_.valid && aim_point_.fire_allowed)
     {
         bool yaw_ok   = std::abs(rm_utils::limit_rad(gimbal_yaw - yaw)) < yaw_tolerance;
         bool pitch_ok = std::abs(gimbal_pitch - pitch) < pitch_tolerance;
 
         if (yaw_ok && pitch_ok)
-            should_shoot = true;
+            fire_advice = true;
     }
 
     // Plotter 输出
@@ -191,7 +191,7 @@ AimResult ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::st
 
         // 保留既有 Plotter 字段，避免已有分析脚本因领域类型改名失效。
         data["SendPacket"]["found"]        = 1;
-        data["SendPacket"]["fire_advice"]  = should_shoot;
+        data["SendPacket"]["fire_advice"]  = fire_advice;
         data["SendPacket"]["target_yaw"]   = yaw * 57.3f;   // 转换为度
         data["SendPacket"]["target_pitch"] = pitch * 57.3f; // 转换为度
 
@@ -216,7 +216,7 @@ AimResult ArmorShoot::shoot(const std::optional<Target> &target, std::chrono::st
     result.found        = true;
     result.aim_yaw      = yaw;
     result.aim_pitch    = pitch;
-    result.should_shoot = should_shoot;
+    result.fire_advice  = fire_advice;
 
     last_target_pitch_ = pitch;
     last_target_yaw_   = yaw;

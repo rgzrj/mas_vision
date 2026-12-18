@@ -92,7 +92,12 @@ void BuffPipeline::poll()
                         auto_buff::BuffDebug::Tracking{tracking, aimed});
             if (aimed)
                 commands_.submit(frame.state, frame.camera.timestamp,
-                                 {true, float(aimed->aim_yaw), float(aimed->aim_pitch), std::uint8_t(aimed->should_shoot)});
+                                 SendPacket{.found             = true, 
+                                            .fire_advice       = std::uint8_t(aimed->fire_advice),
+                                            .target_yaw        = float(aimed->aim_yaw), 
+                                            .yaw_feedforward   = float(aimed->yaw_ff),
+                                            .target_pitch      = float(aimed->aim_pitch), 
+                                            .pitch_feedforward = float(aimed->pitch_ff)});
             else
                 commands_.clear(frame.state);
         }

@@ -47,7 +47,12 @@ void ArmorPipeline::process(FrameContext frame)
                          auto_aim::ArmorDebug::Tracking{tracker_, shooter_, target, aimed, armors});
             if (aimed.found)
                 commands_.submit(frame.state, frame.camera.timestamp,
-                                {true, aimed.aim_yaw, aimed.aim_pitch, std::uint8_t(aimed.should_shoot)});
+                                SendPacket{.found             = true, 
+                                           .fire_advice       = std::uint8_t(aimed.fire_advice),
+                                           .target_yaw        = aimed.aim_yaw, 
+                                           .yaw_feedforward   = aimed.yaw_feedforward,
+                                           .target_pitch      = aimed.aim_pitch, 
+                                           .pitch_feedforward = aimed.pitch_feedforward});
             else
                 commands_.clear(frame.state);
         }

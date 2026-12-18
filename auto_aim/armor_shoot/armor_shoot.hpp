@@ -35,10 +35,12 @@ struct AimPoint
 // 自瞄领域结果；串口线包只在线程边界组装。
 struct AimResult
 {
-    bool found        = false;
-    float aim_yaw     = 0;
-    float aim_pitch   = 0;
-    bool should_shoot = false;
+    bool found              = false;
+    bool fire_advice        = false;
+    float aim_yaw           = 0;
+    float aim_pitch         = 0;
+    float yaw_feedforward   = 0; // rad/s
+    float pitch_feedforward = 0; // rad/s
 };
 
 class ArmorShoot

@@ -61,7 +61,7 @@ int main()
                            "Copied shooter did not handle an empty visible-candidate list");
             modules.shooter.reset();
             const auto lost = modules.shooter.shoot(std::nullopt, time, Eigen::Matrix3d::Identity(), time);
-            tests::require(!lost.found && !lost.should_shoot && !modules.shooter.aim_point().valid,
+            tests::require(!lost.found && !lost.fire_advice && !modules.shooter.aim_point().valid,
                            "Copied shooter retained a valid target after reset");
             std::ofstream csv(temporary.path / "frames.csv");
             tool::write_metadata_header(csv);

@@ -36,13 +36,13 @@ int main()
             auto_buff::RuneShooter shooter(auto_buff::RuneShooter::Config{});
 
             const auto idle_aim = shooter.aim(state, stamp, stamp);
-            require(idle_aim && !idle_aim->should_shoot && idle_aim->idle &&
+            require(idle_aim && !idle_aim->fire_advice && idle_aim->idle &&
                         idle_aim->prediction_time > idle_aim->fly_time,
                     "Rune fire control did not begin with the RMCS idle window");
             const auto shoot_stamp = stamp + std::chrono::milliseconds(410);
 
             const auto shoot_aim = shooter.aim(state, stamp, shoot_stamp);
-            require(shoot_aim && shoot_aim->should_shoot && !shoot_aim->idle &&
+            require(shoot_aim && shoot_aim->fire_advice && !shoot_aim->idle &&
                         std::hypot(shoot_aim->attack.y() - shoot_aim->center.y(),
                                    shoot_aim->attack.z() - shoot_aim->center.z()) > .6,
                     "Rune fire control missed the RMCS shoot window or future blade");
@@ -70,7 +70,7 @@ int main()
                         std::abs(actual->aim_pitch - expected->aim_pitch) < 1e-12 &&
                         std::abs(actual->fly_time - expected->fly_time) < 1e-12 &&
                         std::abs(actual->prediction_time - expected->prediction_time) < 1e-12 &&
-                        actual->idle == expected->idle && actual->should_shoot == expected->should_shoot,
+                        actual->idle == expected->idle && actual->fire_advice == expected->fire_advice,
                     "File and direct fire-control configuration differ");
 
             require(std::abs(shoot_aim->aim_yaw - .135343) < 1e-6 && std::abs(shoot_aim->aim_pitch + .0203165) < 1e-6 &&
@@ -78,7 +78,7 @@ int main()
                     "MAS trajectory integration changed the recorded buff fire-control baseline");
 
             const auto next_idle = shooter.aim(state, stamp, stamp + std::chrono::milliseconds(610));
-            require(next_idle && !next_idle->should_shoot && next_idle->idle,
+            require(next_idle && !next_idle->fire_advice && next_idle->idle,
                     "Rune fire control did not return to the RMCS idle window");
 
             std::cout << "yaw=" << shoot_aim->aim_yaw << " pitch=" << shoot_aim->aim_pitch

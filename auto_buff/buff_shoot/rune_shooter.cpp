@@ -163,7 +163,7 @@ struct RuneShooter::Impl
             +std::cos(pitch) * std::sin(yaw),
             -std::sin(pitch),
         };
-        // [已禁用] 方向前馈：待串口协议扩展并由电控消费后恢复；当前只发 yaw/pitch/should_shoot。
+        // [已禁用] 方向前馈：待串口协议扩展并由电控消费后恢复；当前只发 yaw/pitch/fire_advice。
         // target.ff_v = target_point.ff_v;
         // target.ff_a = target_point.ff_a;
 
@@ -172,7 +172,7 @@ struct RuneShooter::Impl
             .aim_pitch       = pitch,
             .fly_time        = fly_time,
             .prediction_time = fly_time + fixed_delay,
-            .should_shoot    = selected && !idle,
+            .fire_advice     = selected && !idle,
             .idle            = idle,
             .target          = target,
             .center          = center,

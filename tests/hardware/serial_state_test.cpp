@@ -88,13 +88,13 @@ int main()
         require(serial.getVisionState().mode == BIG_RUNE_RED && poses.alive(),
                 "Full pose queue blocked mode or freshness update");
         const auto state = serial.getVisionState();
-        serial.sendPacketToSerial({true, .1f, .2f, 1});
-        require(serial::Serial::sent.size() == 13 && serial::Serial::sent[1] == 1, "13-byte found packet changed");
+        serial.sendPacketToSerial({.found = 1, .fire_advice = 1, .target_yaw = .1f, .target_pitch = .2f});
+        require(serial::Serial::sent.size() == 21 && serial::Serial::sent[1] == 1, "21-byte found packet changed");
         const auto crc = hardware::checksum(serial::Serial::sent.data(), serial::Serial::sent.size() - 2);
-        require(serial::Serial::sent[11] == std::uint8_t(crc) && serial::Serial::sent[12] == std::uint8_t(crc >> 8),
+        require(serial::Serial::sent[19] == std::uint8_t(crc) && serial::Serial::sent[20] == std::uint8_t(crc >> 8),
                 "Send packet checksum changed");
-        serial.sendPacketToSerial({false, .1f, .2f, 0});
-        require(serial::Serial::sent[1] == 0 && serial::Serial::sent[10] == 0,
+        serial.sendPacketToSerial({.found = 0, .fire_advice = 0, .target_yaw = .1f, .target_pitch = .2f});
+        require(serial::Serial::sent[1] == 0 && serial::Serial::sent[2] == 0,
                 "Inactive packet flags changed");
 
         feed(serial, poses, 4);
@@ -106,7 +106,7 @@ int main()
                 "A->B->A lost a mode transition");
         require(!poses.at(left_time), "Bounded pose history retained samples beyond its capacity");
         serial::Serial::fail_write = true;
-        serial.sendPacketToSerial({true, .1f, .2f, 1});
+        serial.sendPacketToSerial({.found = 1, .fire_advice = 1, .target_yaw = .1f, .target_pitch = .2f});
         serial::Serial::fail_write = false;
         serial.receiveSerial(poses);
         const auto reconnected = serial.getVisionState();
@@ -137,7 +137,7 @@ int main()
         // 发送失败后的下一次接收立即清池、升版本；退避期间不重复失效。
         const auto before_failure = serial.getVisionState();
         serial::Serial::fail_write = true;
-        serial.sendPacketToSerial({true, .1f, .2f, 1});
+        serial.sendPacketToSerial({.found = 1, .fire_advice = 1, .target_yaw = .1f, .target_pitch = .2f});
         serial::Serial::fail_write = false;
         serial.receiveSerial(poses);
         require(!poses.latest() && serial.getVisionState().epoch == before_failure.epoch + 1,

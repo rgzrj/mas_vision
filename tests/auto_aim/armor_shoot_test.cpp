@@ -31,7 +31,7 @@ int main()
                     const auto           result = shooter.shoot(target, time, Eigen::Matrix3d::Identity(), time);
                     if (height > 0 && max_pitch_deg <= 40)
                     {
-                        tests::require(result.found && !result.should_shoot && !shooter.aim_point().valid,
+                        tests::require(result.found && !result.fire_advice && !shooter.aim_point().valid,
                                        "Pitch limit did not reject a high target safely");
                         continue;
                     }

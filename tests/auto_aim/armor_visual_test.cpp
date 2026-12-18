@@ -220,10 +220,10 @@ int main()
             require(gimbal_text != shoot_texts.end() && no_target != shoot_texts.end() &&
                         no_target->y >= gimbal_text->y + gimbal_text->size,
                     "No Target overlaps the gimbal angles");
-            shoot_view.draw(image, tracker.target_state(), {true, .1f, .2f, 1}, point, pose.Get_R_gimbal2world());
+            shoot_view.draw(image, tracker.target_state(), {.found = true, .fire_advice = true, .aim_yaw = .1f, .aim_pitch = .2f}, point, pose.Get_R_gimbal2world());
             for (const auto *label : {"Gimbal", "Target", "Diff_yaw", "Diff_pitch", "CENTER", "Dist:", "ArmorID:"})
                 require(text_contains(panels.back(), label), "Shoot diagnostic missing");
-            shoot_view.draw(image, tracker.target_state(), {true, float(-CV_PI / 2), float(CV_PI / 4), 1},
+            shoot_view.draw(image, tracker.target_state(), {.found = true, .fire_advice = true, .aim_yaw = float(-CV_PI / 2), .aim_pitch = float(CV_PI / 4)},
                             point, pose.Get_R_gimbal2world());
             require(text_contains(panels.back(), "Target  yaw:-90.00  pitch:45.00 deg"),
                     "Shoot diagnostics lost numeric precision or angle units");
@@ -295,7 +295,7 @@ int main()
                            ArmorDebug::Tracking{on_tracker, on_shooter, disabled_target, disabled_aim, empty});
             require(panels.empty(), "Replay display=false failed to suppress direct module drawing");
             TrackDebug::plot(three_plates);
-            ShootDebug::plot({true, .1f, .2f, 1});
+            ShootDebug::plot({.found = true, .fire_advice = true, .aim_yaw = .1f, .aim_pitch = .2f});
             const auto before_status = scalar_calls;
             ArmorDebug status_debug(path);
             status_debug.draw(time, image, on_detector);
@@ -383,7 +383,7 @@ int main()
             auto_buff::BuffDebug status_debug(buff_config, false);
             status_debug.mode_unavailable(time);
                 require(series.at("track/ready") == 0 && std::isnan(series.at("track/ekf/x_m")) &&
-                            series.at("shoot/should_shoot") == 0 && std::isnan(series.at("shoot/yaw_rad")),
+                            series.at("shoot/fire_advice") == 0 && std::isnan(series.at("shoot/yaw_rad")),
                         "Invalid buff state retained old curves or firing advice");
 
                 // SDL只准备采样帧的图元；Rerun在图像跳过时仍保留数值。

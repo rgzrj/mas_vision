@@ -85,7 +85,8 @@ public:
         if (!matches_locked(source))
             return false;
         if (!is_fresh(exposure, now) ||
-            !std::isfinite(packet.target_yaw) || !std::isfinite(packet.target_pitch))
+            !std::isfinite(packet.target_yaw) || !std::isfinite(packet.target_pitch) ||
+            !std::isfinite(packet.yaw_feedforward) || !std::isfinite(packet.pitch_feedforward))
         {
             invalidate();
             return false;
@@ -147,9 +148,11 @@ private:
      */
     void invalidate()
     {
-        packet_.found       = false;
-        packet_.fire_advice = 0;
-        deadline_           = {};
+        packet_.found             = false;
+        packet_.fire_advice       = 0;
+        packet_.yaw_feedforward   = 0; // 撤销时前馈必须清零，防残留非零前馈继续驱动云台
+        packet_.pitch_feedforward = 0;
+        deadline_                 = {};
     }
 
     const Clock::duration command_timeout_; // 帧验收与发送截止采用同一有效期。

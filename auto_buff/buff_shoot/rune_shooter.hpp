@@ -36,10 +36,12 @@ public:
     {
         double aim_yaw         = 0.0; // 目标绝对 yaw，rad，左为正；不是相对当前云台角的增量。
         double aim_pitch       = 0.0; // 目标绝对 pitch，rad，下为正。
+        double yaw_ff          = 0.0; // rad/s，命中时刻瞄准点 yaw 角速度（解析速度前馈）。
+        double pitch_ff        = 0.0; // rad/s，命中时刻瞄准点 pitch 角速度（解析速度前馈）。
         double fly_time        = 0.0; // 弹道解算得到的飞行时长，秒。
         double prediction_time = 0.0; // 飞行 + 发令延迟 + 从观测到当前解算的时长，秒。
 
-        bool should_shoot = false; // 已选中待击板且处于 shoot 窗口的计算结果，由应用提交电控。
+        bool fire_advice  = false; // 已选中待击板且处于 shoot 窗口的计算结果，由应用提交电控。
         bool idle         = true;  // 当前是否处于 RMCS idle 阶段。
 
         auto_buff::AimPoint target; // 含角度偏置的单位瞄准方向；ff_v/ff_a 当前禁用，恒为零。
